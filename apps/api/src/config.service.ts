@@ -41,6 +41,7 @@ export function readConfiguration(env: NodeJS.ProcessEnv, root = PROJECT_ROOT) {
       sourceUrls,
       intervalMs: integer('INGESTION_INTERVAL_MINUTES', 60, 10080) * 60_000,
       maxPagesPerSource: integer('PITB_DISCOVERY_MAX_PAGES', 5, 1000),
+      maxPdfBytes: integer('MAX_PDF_SIZE_MB', 50, 500) * 1024 * 1024,
     },
     olostep: { apiKey: text('OLOSTEP_API_KEY') },
     extraction: {

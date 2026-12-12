@@ -4,5 +4,7 @@ import { ConfigService } from './config.service';
 import { OlostepService } from './discovery/olostep.service';
 import { DiscoveryService } from './discovery/discovery.service';
 
-@Module({ providers: [ConfigService, DatabaseService, OlostepService, DiscoveryService] })
+import { DownloadService } from './ingestion/download.service';
+
+@Module({ providers: [ConfigService, DatabaseService, OlostepService, DiscoveryService, DownloadService] })
 export class AppModule {}
