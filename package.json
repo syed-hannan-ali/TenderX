@@ -15,6 +15,7 @@
     "setup:pinecone": "npm run setup:pinecone -w @tender/api",
     "discover:pitb": "npm run discover:pitb -w @tender/api",
     "ingest:once": "npm run ingest:once -w @tender/api --",
+    "verify:itops18": "npm run verify:itops18 -w @tender/api",
     "test:api": "npm run test -w @tender/api"
   },
   "devDependencies": {

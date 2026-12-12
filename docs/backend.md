@@ -2,7 +2,7 @@
 
 ## Current scope
 
-Ingestion steps 1-4 are implemented: backend configuration, the six ingestion tables, local storage setup, Pinecone index provisioning, and PITB notice discovery through Olostep. Document downloads, extraction, the scheduled worker, embedding generation, chat endpoints, and frontend changes remain outside the current implementation.
+The automatic ingestion pipeline is implemented: Olostep discovery, local PDF downloads and version checks, Docling/OCR extraction, Kimi structured extraction, page-scoped passages, Pinecone indexing and the scheduled worker. See [ingestion setup and operations](ingestion.md). Chat endpoints and frontend work remain outside this scope.
 
 The approved full entity design is in [the schema reference](tenderx-schema.pdf). Conversations, messages and citations will be added when chat is implemented.
 
@@ -20,32 +20,34 @@ npm run dev:api
 
 `db:migrate` builds the API, applies pending SQLite migrations, creates the local document directory, and exits. API startup also applies migrations automatically. `setup:pinecone` checks the hosted embedding model, creates the index if missing, verifies matching dimensions and metric, and waits for readiness. Repeating either command preserves existing data. Pinecone setup does not scrape documents, generate embeddings or upload records.
 
-`dev:api` starts only the backend. `/api` is reserved as the API prefix; HTTP routes are not implemented yet. Running the API currently does not start any ingestion job.
+`dev:api` starts only the backend. `/api` is reserved as the API prefix; HTTP routes are not implemented yet. It also starts the ingestion worker unless INGESTION_ENABLED=false. Set up the Python extraction environment and Kimi key first, as described in the ingestion guide.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OLOSTEP_API_KEY` | Empty | Existing Olostep credential; required by the future discovery worker. |
-| `PINECONE_API_KEY` | Empty | Existing Pinecone credential; required for index setup and future embedding/indexing operations. |
+| `OLOSTEP_API_KEY` | Empty | Existing Olostep credential; required for discovery. |
+| `PINECONE_API_KEY` | Empty | Existing Pinecone credential; required for index setup and embedding/indexing operations. |
 | `SQLITE_PATH` | `.data/app.sqlite` | Database file; `:memory:` is supported for isolated checks. |
 | `DOCUMENT_STORAGE_PATH` | `.data/documents` | Directory containing downloaded document files. |
 | `API_PORT` | `3000` | Backend HTTP port. |
 | `HOST` | `127.0.0.1` | Backend bind address. |
 | `PITB_SOURCE_URLS` | `https://pitb.gov.pk/tendernotices` | Comma-separated HTTPS listing URLs. |
 | `PITB_DISCOVERY_MAX_PAGES` | `5` | Maximum listing pages fetched per configured source in one discovery run; integer from 1 to 1000. |
-| `INGESTION_INTERVAL_MINUTES` | `60` | Future worker interval; integer from 1 to 10080. No timer runs yet. |
-| `DOCLING_COMMAND` | `docling` | Executable to evaluate and integrate in extraction step 6. |
+| `INGESTION_INTERVAL_MINUTES` | `60` | Delay between completed ingestion runs. |
+| `DOCLING_PYTHON` | `.data/docling-venv/bin/python` | Python environment for local extraction. |
+| `KIMI_API_KEY` | Empty | Credential for structured item/deadline extraction. |
+| `KIMI_MODEL` | `kimi-k3.1-pro` | Kimi extraction model. |
 | `OCR_ENABLED` | `true` | Extraction configuration; accepts `true` or `false`. |
 | `PINECONE_INDEX_NAME` | `tenderx` | Index name used by the setup command. |
-| `PINECONE_NAMESPACE` | `tenderx` | Configured namespace for future passage records. |
+| `PINECONE_NAMESPACE` | `tenderx` | Namespace for passage records. |
 | `PINECONE_REGION` | `us-east-1` | AWS region used when creating a new index. |
 
-Relative database and storage paths resolve from the repository root. `.data/` is git-ignored. Store document paths relative to `DOCUMENT_STORAGE_PATH`, for example `tenders/{tenderId}/{documentId}.pdf`. The ingestion worker will create those individual files in a later step.
+Relative database and storage paths resolve from the repository root. `.data/` is git-ignored. Store document paths relative to `DOCUMENT_STORAGE_PATH`, for example `tenders/{tenderId}/{sha256}.pdf`. See the ingestion guide for caches and runtime controls.
 
 Missing API keys do not prevent local API/database startup. Pinecone setup fails immediately if its key is missing. Invalid URLs, port numbers, intervals, OCR flags and index names fail configuration validation without echoing their values.
 
-Docling is a candidate configured with OCR enabled; its installation, model downloads and evaluation are intentionally deferred to extraction step 6. This setup does not claim that extraction is ready.
+Docling with native-text fallback and full-page OCR has been evaluated on ITOPS-18. The ingestion guide documents installation, quality limits and operational settings.
 
 ## PITB discovery
 
@@ -53,7 +55,7 @@ Docling is a candidate configured with OCR enabled; its installation, model down
 npm run discover:pitb
 ```
 
-This backend command invokes the same `DiscoveryService` that the later scheduled worker will call. It does not expose a user-facing scraping endpoint and does not run automatically on API startup yet.
+This backend command invokes the same `DiscoveryService` used by the scheduled worker. It does not expose a user-facing scraping endpoint. The full worker runs automatically on API startup.
 
 Discovery requests HTML from Olostep with `remove_css_selectors: none` and `transformer: none`. Olostep's default cleanup removes navigation, including the next-page links. The parser reads PITB's tender table directly using parse5 and preserves title, reference, source URL, document URL, release date and closing date without an additional LLM extraction step.
 
@@ -67,9 +69,9 @@ PITB_SOURCE_URLS='https://pitb.gov.pk/tendernotices?page=5' npm run discover:pit
 
 Original notices are associated using issuing authority, normalized reference/title, and publication date. Reused reference numbers in later procurement cycles create separate tenders. Amendments are associated with the latest matching original published on or before the amendment. Ambiguous matches fail the registration transaction. An amendment without a matching original gets a provisional tender with an unknown start date, which is filled when the original is subsequently discovered.
 
-Documents are registered as `pending`. Repeating a notice with the same document URL and publication date preserves its existing ID, download path and ingestion state. A later notice using the same URL can create a separate document record; content-checksum version detection belongs to download step 5.
+Documents are registered as `pending`. Repeating a notice with the same document URL and publication date preserves its existing ID, download path and ingestion state. A later notice using the same URL can create a separate document record; the downloader detects changed content using checksums and preserves previous versions.
 
-Listing dates are saved as calendar dates, without inferring an exact submission time from the CMS datetime attribute. Amendment closing dates do not overwrite a tender's deadline during discovery; validating deadline changes and writing extension history belongs to structured extraction step 7.
+Listing dates are saved as calendar dates, without inferring an exact submission time from the CMS datetime attribute. Amendment closing dates do not overwrite a tender's deadline during discovery; structured extraction validates the source before writing extension history.
 
 All fetched pages must parse successfully before registration starts. Registration is transactional. Failed requests, blocked or truncated responses, unexpected table layouts, invalid dates, unsafe document links and pagination cycles fail explicitly without persisting a partial batch. Discovery currently accepts PDF links from the source's `/system/files` area. Unsupported attachment formats fail visibly for review.
 
@@ -86,13 +88,13 @@ The backend uses Node's built-in `node:sqlite`, without an ORM or additional dat
 | `passages` | Page-scoped searchable text and embedding-model provenance. |
 | `tender_items` | Normalized product requirements, quantities and source pages. |
 
-IDs are UUID strings generated by the future ingestion code. Timestamps default to UTC ISO 8601 text. Unknown item attributes and quantities remain null. Vectors are stored in Pinecone; there is no SQLite embedding column.
+Document/tender IDs are generated UUID strings. Page, passage and item IDs are deterministic UUIDs for repeat processing. Timestamps default to UTC ISO 8601 text. Unknown item attributes and quantities remain null. Vectors are stored in Pinecone; there is no SQLite embedding column.
 
 SQLite foreign keys and strict column types are enabled. The file database uses WAL mode and a five-second busy timeout. Migrations run transactionally and use `PRAGMA user_version`; a failed migration rolls back its changes, and an unsupported newer schema is rejected.
 
 Constraints enforce allowed document/ingestion/extraction/requirement types, positive page positions and quantities, non-negative chunk positions, and unique page/chunk coordinates. Foreign keys and provenance triggers prevent extensions or item records from citing another tender's documents, including after parent records are reassigned. Referenced source records cannot be deleted.
 
-Indexes cover publication dates, tender/document relationships, ingestion state, source pages and product filters. Unique page/chunk constraints provide their own lookup indexes.
+Schema version 2 adds document retry/check timestamps, attempt counts and an internal worker-ownership table. Indexes cover publication dates, tender/document relationships, ingestion state, source pages and product filters. Unique page/chunk constraints provide their own lookup indexes.
 
 ## Pinecone
 
@@ -100,7 +102,7 @@ The selected embedding provider is Pinecone, using its hosted `multilingual-e5-l
 
 The setup command uses Pinecone REST API version `2026-07` and creates a managed dense-vector index on AWS. It refuses to modify an existing index with incompatible dimensions or metric. If initialization takes longer than its readiness window, rerun the command; it reuses the existing index.
 
-Future ingestion will call Pinecone's standalone embedding API and write records whose IDs match `passages.id`, with `tender_id` and `tender_document_id` metadata. Passage text and source pages remain in SQLite. Query embeddings must use the same model and the model's query input type; document embeddings use its passage input type.
+Ingestion calls Pinecone's standalone embedding API and writes records whose IDs match `passages.id`, with `tender_id` and `tender_document_id` metadata. Passage text and source pages remain in SQLite. Query embeddings must use the same model and the model's query input type; document embeddings use its passage input type.
 
 References: [Pinecone model](https://docs.pinecone.io/models/multilingual-e5-large), [standalone embedding API](https://docs.pinecone.io/reference/api/2026-07/inference/generate-vectors), [index setup](https://docs.pinecone.io/guides/indexes/create-an-index), [Olostep scraping API](https://docs.olostep.com/api-reference/scrapes/create), [PITB tender notices](https://pitb.gov.pk/tendernotices).
 
@@ -112,6 +114,6 @@ npm run typecheck
 npm run build
 ```
 
-The backend tests use temporary/in-memory databases, a captured public PITB listing fixture, and mocked Olostep/Pinecone HTTP responses. They cover migrations, source provenance, configuration, index setup, listing parsing, pagination, amendment matching, repeat discovery and failure rollback. They do not make live scrape requests, run OCR or generate embeddings.
+The backend tests use temporary/in-memory databases, a captured public PITB listing fixture, and mocked Olostep/Pinecone HTTP responses. They cover migrations, source provenance, configuration, discovery, downloads, Kimi validation, Pinecone readiness, retries, concurrency and failure rollback. They do not make live scrape requests, run OCR or generate embeddings.
 
-Next implementation step: document downloading, file checksums and content-version deduplication.
+Ingestion implementation is complete. The next product feature is the conversation and cited-chat backend, when requested.

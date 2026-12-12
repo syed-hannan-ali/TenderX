@@ -25,3 +25,5 @@ npm run setup:pinecone
 npm run discover:pitb
 npm run test:api
 ```
+
+The backend now runs automatic discovery and ingestion on startup and on the configured interval. Set up the local Docling environment and Kimi credentials first; see [ingestion operations](docs/ingestion.md). Use `INGESTION_ENABLED=false npm run dev:api` to start the backend without background work.
