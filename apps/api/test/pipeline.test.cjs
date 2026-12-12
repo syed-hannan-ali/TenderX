@@ -24,7 +24,7 @@ function fixture(t, index = async () => ({ searchable: true })) {
   const pages = [{ pageNumber: 1, text: 'Tender Document No.: 126112026-1\nMacBook Air M1 quantity 10', extractionMethod: 'text', tables: [] }];
   const chunks = [{ pageNumber: 1, chunks: ['MacBook Air M1 quantity 10'] }];
   const items = [{ itemNumber: '1', itemName: 'MacBook Air', manufacturer: 'Apple', processor: 'M1', quantity: 10,
-    requirementType: 'required', pageNumber: 1, evidence: pages[0].text }];
+    requirementType: 'required', pageNumber: 1, evidence: pages[0].text, requirements: [] }];
   const passages = new PassagesService(config, { connection: db });
   const dependencies = {
     discovery: { discover: async () => ({ noticesFound: 0 }) },
@@ -160,4 +160,44 @@ test('a failed discovery still processes queued documents and retry timers defer
   const recovered = await f.make().run();
   assert.equal(recovered.processed, 1);
   assert.equal(f.document().ingestion_status, 'ready');
+});
+
+test('item requirements persist across pages with stable IDs, typed SQL filters and transactional replacement', (t) => {
+  const f = fixture(t);
+  const page = { ...f.pages[0], pageNumber: 2, text: 'Minimum 16 GB RAM. Minimum 512 GB storage.' };
+  const pages = [...f.pages, page];
+  const chunks = [...f.chunks, { pageNumber: 2, chunks: [page.text] }];
+  const ram = { attribute: 'ram', operator: '>=', value: 16, unit: 'GB', requirementType: 'required', pageNumber: 2, evidence: 'Minimum 16 GB RAM' };
+  const storage = { ...ram, attribute: 'storage_capacity', value: 512, evidence: 'Minimum 512 GB storage' };
+  const structured = { items: [{ ...f.items[0], requirements: [ram, storage] }], extensions: [] };
+  f.passages.persist(f.document(), pages, chunks, structured);
+  const before = f.db.prepare('SELECT * FROM tender_item_requirements ORDER BY id').all();
+  assert.equal(before.length, 2);
+  assert.equal(typeof before[0].value, 'number');
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM tender_item_requirements WHERE attribute='RAM' AND value>=16 AND unit='gb'").get().n, 1);
+  assert.equal(f.document().structured_version, 1);
+  f.passages.persist(f.document(), pages, chunks, structured);
+  assert.deepEqual(f.db.prepare('SELECT * FROM tender_item_requirements ORDER BY id').all(), before);
+  assert.throws(() => f.passages.persist(f.document(), pages, chunks,
+    { items: [{ ...f.items[0], requirements: [{ ...ram, pageNumber: 99 }] }], extensions: [] }), /item document/);
+  assert.deepEqual(f.db.prepare('SELECT * FROM tender_item_requirements ORDER BY id').all(), before);
+  f.passages.persist(f.document(), pages, chunks, { items: [{ ...f.items[0], requirements: [ram] }], extensions: [] });
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM tender_item_requirements').get().n, 1);
+});
+
+test('old ready documents receive requirements on reprocessing and failures preserve their ready state', async (t) => {
+  const f = fixture(t);
+  f.db.exec("UPDATE tender_documents SET ingestion_status='ready',procurement_number='126112026-1' WHERE id='d'");
+  const requirement = { attribute: 'processor', operator: '=', value: 'M1', unit: null, requirementType: 'required',
+    pageNumber: 1, evidence: 'MacBook Air M1 quantity 10' };
+  f.items[0].requirements = [requirement];
+  assert.equal((await f.make().run('d')).processed, 1);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM tender_item_requirements').get().n, 1);
+  assert.equal((await f.make().run('d')).unchanged, 1);
+  f.db.exec("UPDATE tender_documents SET structured_version=0 WHERE id='d'");
+  f.dependencies.structured.extract = async () => { throw new Error('Temporary Kimi failure'); };
+  const failure = await f.make().run('d');
+  assert.equal(failure.failed.length, 1);
+  assert.equal(f.document().ingestion_status, 'ready');
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM tender_item_requirements').get().n, 1);
 });

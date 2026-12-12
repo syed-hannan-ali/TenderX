@@ -61,3 +61,15 @@ The implementation is complete for this ingestion workflow. Conversation APIs, g
 ## PDF parent matching update
 
 Parent matching now uses the PDF Tender Document No. instead of listing reference/title/date heuristics. Regression tests cover the confirmed EGOV-26 original/corrigendum number pattern, changed titles, reused references, original/amendment processing order, issuer isolation, unsupported suffixes, missing/conflicting numbers, ambiguous groups and safe handling of existing evidence. Discovery replay and pipeline checks remain covered. The parser was also checked against the cached ITOPS-18 extraction. No new paid source, Kimi or Pinecone requests were made for this update.
+
+## Per-item specifications update
+
+Schema version 4 adds `tender_item_requirements`, per-specification page quotations and typed values/operators/units, plus a refresh marker for legacy documents. The prompt extracts each item's specifications independently, including specifications on later pages. SQL constraints and regression tests protect same-PDF provenance, numeric comparisons, transaction rollback, stable replacements, duplicate-line merging and old ready-document refresh behavior.
+
+The local database was backed up under `.data/validation/before-schema-v4.sqlite` and migrated from version 2 to version 4. All 48 document records and 28 existing items were preserved; integrity and foreign-key checks passed. The cached ITOPS-18 document number was backfilled as `211122026-1` without changing its tender or indexed evidence.
+
+Live structured validation used physical ITOPS-18 pages 34-35: Kimi returned 6 procurement items and 74 child specifications. Every record passed validation, all 74 specifications persisted in an isolated database copy, and its foreign-key check returned no violations. Production item rows were not replaced with this excerpt. Results and the test database are git-ignored under `.data/validation/requirements-stream/`.
+
+A full-document non-streaming attempt exceeded the earlier five-minute bound; a subsequent non-streaming retry was stopped when streaming transport was implemented. Requests now stream internally, allow 48,000 output tokens and have a ten-minute bound. A successful stop and terminal stream marker are required before validation/cache writes. The expanded full 90-page extraction was not completed or claimed; a future full refresh still needs its own latency/coverage check. No OCR rerun or Pinecone re-embedding was needed for this update.
+
+Final local checks: 61 backend tests and 2 Python chunk tests pass; both workspaces build and typecheck. The updated seven-page schema PDF was rendered and visually inspected, with every SQLite entity before Pinecone.

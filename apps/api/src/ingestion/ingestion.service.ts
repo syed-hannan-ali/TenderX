@@ -55,7 +55,7 @@ export class IngestionService {
           const downloaded = await this.downloads.download(document, undefined, signal);
           document = downloaded.document;
           preserveReady = !downloaded.changed && document.ingestion_status === 'ready';
-          if (!downloaded.changed && document.ingestion_status === 'ready' && document.procurement_number) {
+          if (!downloaded.changed && document.ingestion_status === 'ready' && document.procurement_number && document.structured_version >= 1) {
             db.prepare('UPDATE tender_documents SET last_checked_at=?,next_retry_at=NULL,ingestion_error=NULL,ingestion_attempts=0 WHERE id=?')
               .run(new Date().toISOString(), document.id);
             summary.unchanged++;

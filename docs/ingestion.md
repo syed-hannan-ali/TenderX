@@ -24,7 +24,7 @@ npm run dev:api
 
 `DOCLING_PYTHON` can point at another Python environment with those requirements installed. First extraction downloads Docling layout/table models, OCR models and the E5 tokenizer. Model downloads, source PDFs and intermediate outputs remain local and git-ignored. The project environment on this Mac has already been installed and used successfully.
 
-Kimi uses its Chat Completions API with JSON mode. Defaults: `KIMI_BASE_URL=https://api.moonshot.ai/v1`, `KIMI_MODEL=kimi-k3.1-pro`. K3.1 requests use low reasoning effort. Changing endpoint/model requires an available compatible model on that account. Keys are loaded from `.env` without being printed or copied into generated artifacts. Restart the backend after changing configuration.
+Kimi uses its Chat Completions API with JSON mode and streaming transport. The backend assembles the response internally and requires a stop finish reason plus stream completion before parsing or saving it; this is not a frontend chat stream. Defaults: `KIMI_BASE_URL=https://api.moonshot.ai/v1`, `KIMI_MODEL=kimi-k3.1-pro`. K3.1 requests use low reasoning effort. Structured extraction allows up to 48,000 output tokens and a ten-minute request window because per-item specifications can be substantially larger than item summaries. Truncated or timed-out responses are rejected rather than saved partially. Changing endpoint/model requires an available compatible model on that account. Keys are loaded from `.env` without being printed or copied into generated artifacts. Restart the backend after changing configuration.
 
 To start the API without processing documents:
 
@@ -40,9 +40,9 @@ The worker runs only while the backend process is running. It does not create an
 2. **Download:** recheck current document URLs, follow only configured HTTPS source origins, enforce size/time limits, and require PDF content. Download failures are isolated to that document.
 3. **Version:** SHA-256 identifies content. Identical content reuses the saved file; changed content creates another document record and preserves the old file and evidence. File writes are atomic. A corrupt or missing local file is repaired from the source.
 4. **Extract:** Docling recognizes layout/tables. Native PDF text is retained separately because table recognition can omit cells. Image-heavy pages also receive full-page RapidOCR with spatial line grouping. Physical page positions remain 1-based. Before structured extraction, the labelled PDF Tender Document No. is read from the first three pages and used to join documents within the issuing authority. Observed numeric C/C-2 corrigendum suffixes map to the original number; other suffixes are not inferred. Missing/conflicting numbers fail for review. Previously stored evidence is never silently moved to another tender.
-5. **Structure:** Kimi extracts items and explicit submission extensions. Every record must quote an existing page. Invalid types, quantities, missing declared numbered quantities, conflicting duplicates, unsupported quotations, invalid dates and invented extension dates fail the document. Unknown attributes remain null. Original tender dates come from the listing; extension changes come from verified notice content.
+5. **Structure:** Kimi extracts items, each item's `requirements` array, and explicit submission extensions. Each requirement carries its own attribute, comparison, numeric/text value, source unit, required/preferred/example classification, source page and evidence quote. Every record must quote an existing page. Invalid types, quantities, missing declared numbered quantities, conflicting duplicates, unsupported quotations, invalid dates and invented extension dates fail the document. Unknown attributes remain null. Original tender dates come from the listing; extension changes come from verified notice content.
 6. **Chunk:** the `multilingual-e5-large` tokenizer creates page-scoped passages with a 440-token target and 50-token overlap. It preserves original substrings, disables tokenizer truncation, and verifies the model input limit. Pages and chunks receive deterministic UUIDs.
-7. **Persist:** pages, items, passages and extension history are written transactionally. Replaying an older extension cannot rewind a newer announced deadline. Repeated processing reuses IDs.
+7. **Persist:** pages, items, child requirements, passages and extension history are written transactionally. A requirement can cite another page of the same PDF as its item; another PDF is rejected. Replaying an older extension cannot rewind a newer announced deadline. Repeated processing reuses IDs.
 8. **Index:** Pinecone-hosted E5 embeddings are generated in batches of 32, with truncation disabled. Records use `passages.id` and metadata `tender_id` / `tender_document_id`. No vector is stored in SQLite.
 9. **Verify:** a Pinecone query must reflect at least the last write's sequence number and return the document's evidence before its status becomes `ready`.
 
@@ -52,7 +52,7 @@ Retrieval selects ready document versions and resolves returned IDs against SQLi
 
 | Location | Contents |
 | --- | --- |
-| `.data/app.sqlite` | Six ingestion entity tables and worker coordination state. |
+| `.data/app.sqlite` | Seven ingestion entity tables and worker coordination state. |
 | `.data/documents/tenders/{tenderId}/{sha256}.pdf` | Immutable source files. Database paths are relative to `DOCUMENT_STORAGE_PATH`. |
 | `.data/extraction/{sha256}-docling-v2-{ocrEnabled}/pages.json` | Parsed tables, native fallback and OCR page text. |
 | `.data/structured/` | Validated Kimi results, keyed by document checksum and model/prompt configuration. |
@@ -62,7 +62,9 @@ Retrieval selects ready document versions and resolves returned IDs against SQLi
 
 Schema version 2 adds operational fields `last_checked_at`, `next_retry_at`, `ingestion_attempts` on `tender_documents`, plus `ingestion_worker_lock`. The lock uses a SQLite transaction and local PID ownership. It prevents API processes and operator commands from processing the same database concurrently, and recovers ownership after a process dies. This is a single-host design; use distributed coordination before deploying workers across machines. The schema PDF remains the conceptual entity reference; these runtime fields are documented here.
 
-Downloads are checked even for ready versions, so replacement PDFs at the same source URL can be discovered. A failed remote recheck preserves the previous ready version. If a changed version fails processing, the older ready version remains usable while the new version is retried. Schema version 3 adds full `document_number` and normalized `procurement_number` fields. Parent matching happens before Kimi/indexing; downloaded files retain their existing relative path even if their document is subsequently assigned to another tender.
+Downloads are checked even for ready versions, so replacement PDFs at the same source URL can be discovered. A failed remote recheck preserves the previous ready version. If a changed version fails processing, the older ready version remains usable while the new version is retried. Schema version 4 adds `tender_item_requirements` and a `structured_version` marker. Existing documents start at 0 and receive the expanded extraction on their next eligible processing run; the old cache is not reused. Numeric and text values retain their types, unit aliases normalize without converting quantities, and evidence is checked before persistence. See the backend guide for the column design.
+
+Schema version 3 adds full `document_number` and normalized `procurement_number` fields. Parent matching happens before Kimi/indexing; downloaded files retain their existing relative path even if their document is subsequently assigned to another tender.
 
 History is retained; query code must inspect amendments before treating an original item requirement as current.
 

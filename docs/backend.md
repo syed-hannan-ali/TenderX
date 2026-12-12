@@ -77,7 +77,7 @@ All fetched pages must parse successfully before registration starts. Registrati
 
 ## Database
 
-The backend uses Node's built-in `node:sqlite`, without an ORM or additional database dependency. Schema version 1 creates:
+The backend uses Node's built-in `node:sqlite`, without an ORM or additional database dependency. The current ingestion schema contains:
 
 | Table | Purpose |
 | --- | --- |
@@ -86,7 +86,8 @@ The backend uses Node's built-in `node:sqlite`, without an ORM or additional dat
 | `tender_extensions` | Previous/new deadlines and the supporting document. |
 | `document_pages` | Physical PDF page positions, extracted text and extraction method. |
 | `passages` | Page-scoped searchable text and embedding-model provenance. |
-| `tender_items` | Normalized product requirements, quantities and source pages. |
+| `tender_items` | Procurement line items, quantities and source pages. |
+| `tender_item_requirements` | Per-item specifications with typed values, comparisons, units and their own page evidence. |
 
 Document/tender IDs are generated UUID strings. Page, passage and item IDs are deterministic UUIDs for repeat processing. Timestamps default to UTC ISO 8601 text. Unknown item attributes and quantities remain null. Vectors are stored in Pinecone; there is no SQLite embedding column.
 
@@ -96,6 +97,28 @@ Constraints enforce allowed document/ingestion/extraction/requirement types, pos
 
 Schema version 2 adds document retry/check timestamps, attempt counts and an internal worker-ownership table. Schema version 3 stores `document_number` (the full PDF number) and `procurement_number` (its normalized parent stem) on `tender_documents`. Matching runs before Kimi extraction and indexing. It only reparents documents without stored pages; corrections involving existing evidence fail for explicit review/reindexing. Old ready documents without numbers are checked on their next processing run; a failed recheck preserves their ready state. Indexes cover publication dates, tender/document relationships, ingestion state, source pages and product filters. Unique page/chunk constraints provide their own lookup indexes.
 
+## Per-item requirements
+
+Schema version 4 adds `tender_item_requirements`. Each Kimi item has a required `requirements` array; each specification has `attribute`, `operator`, `value`, `unit`, `requirementType`, `pageNumber` and `evidence`. Different equipment categories can have different attributes. Requirement types are independent of the parent item's classification: an illustrative laptop brand can still have mandatory RAM and warranty specifications. Supplier eligibility remains in page text, not item specifications.
+
+| Column | Type / constraint |
+| --- | --- |
+| `id` | Deterministic UUID; primary key. |
+| `tender_item_id` | Required FK to `tender_items`; dependent requirements are replaced when an item is re-extracted. |
+| `document_page_id` | Required FK to the supporting page; must belong to the same PDF as the item, including when its specifications span pages. |
+| `attribute` | Required English snake_case key; indexed without case sensitivity. |
+| `operator` | `=`, `!=`, `>`, `>=`, `<`, `<=`, or `contains`. |
+| `value` | SQLite STRICT `ANY`, restricted to numbers or nonempty text; numbers retain their numeric type. Ordered comparisons require numbers; `contains` requires text. |
+| `unit` | Nullable source unit; common spelling/case aliases normalize, e.g. gigabytes to GB and year to years. |
+| `requirement_type` | `required`, `preferred`, or `example`. |
+| `evidence` | Required exact source quotation; validated against the cited page before saving. |
+
+No unit conversion is performed: GB and TB, or years and months, remain distinct. Numeric values are checked against digits or supported English number words in their evidence. Text values must appear in the quote. These checks establish source support but cannot prove that every specification was extracted or interpreted correctly.
+
+Kimi uses streaming transport for long extractions; partial streams, token-limit finishes and remote errors cannot be saved. The reconstructed JSON is parsed and validated before a single transaction saves pages, passages, items, requirements and deadline history. Duplicate line records combine their specifications. Reprocessing replaces that document's child requirements with stable IDs; invalid provenance rolls back the transaction. Database triggers also protect relationships against later parent/page edits.
+
+The document's `structured_version` is 0 for existing records and becomes 1 after the expanded structure is saved. Old ready documents are reprocessed on their next eligible worker check, even if their PDF checksum is unchanged. A failed refresh preserves existing ready evidence. Specification-filtered catalogue queries must require `structured_version >= 1`; an old ready document may not have child requirements yet. The prompt change uses a new cache key, so old item-only extractions are not silently reused.
+
 ## Pinecone
 
 The selected embedding provider is Pinecone, using its hosted `multilingual-e5-large` model with 1024 dimensions and cosine similarity. These model settings are defined together in backend configuration so setup cannot silently create an incompatible index. A future model change must update and validate the corresponding index configuration.
@@ -104,7 +127,7 @@ The setup command uses Pinecone REST API version `2026-07` and creates a managed
 
 Ingestion calls Pinecone's standalone embedding API and writes records whose IDs match `passages.id`, with `tender_id` and `tender_document_id` metadata. Passage text and source pages remain in SQLite. Query embeddings must use the same model and the model's query input type; document embeddings use its passage input type.
 
-References: [Pinecone model](https://docs.pinecone.io/models/multilingual-e5-large), [standalone embedding API](https://docs.pinecone.io/reference/api/2026-07/inference/generate-vectors), [index setup](https://docs.pinecone.io/guides/indexes/create-an-index), [Olostep scraping API](https://docs.olostep.com/api-reference/scrapes/create), [PITB tender notices](https://pitb.gov.pk/tendernotices).
+References: [Pinecone model](https://docs.pinecone.io/models/multilingual-e5-large), [standalone embedding API](https://docs.pinecone.io/reference/api/2026-07/inference/generate-vectors), [index setup](https://docs.pinecone.io/guides/indexes/create-an-index), [Olostep scraping API](https://docs.olostep.com/api-reference/scrapes/create), [PITB tender notices](https://pitb.gov.pk/tendernotices), [Kimi Chat Completions and streaming](https://platform.kimi.ai/docs/api/chat).
 
 ## Checks
 

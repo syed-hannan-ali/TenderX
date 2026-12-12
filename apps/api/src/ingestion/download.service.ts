@@ -18,6 +18,7 @@ export interface DocumentRecord {
   ingestion_status: string;
   document_number: string | null;
   procurement_number: string | null;
+  structured_version: number;
 }
 
 export function storedFile(root: string, relativePath: string): string {

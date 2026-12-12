@@ -71,9 +71,18 @@ export class PassagesService {
       db.prepare('DELETE FROM tender_items WHERE document_page_id IN (SELECT id FROM document_pages WHERE tender_document_id=?)').run(document.id);
       for (const item of structured.items) {
         const pageId = stableId(document.id, 'page', item.pageNumber);
+        const itemId = stableId(document.id, 'item', item.lotNumber ?? '', item.itemNumber ?? item.itemName);
         db.prepare(`INSERT INTO tender_items(id,tender_id,document_page_id,item_name,manufacturer,processor,quantity,requirement_type)
-          VALUES (?,?,?,?,?,?,?,?)`).run(stableId(document.id, 'item', item.lotNumber ?? '', item.itemNumber ?? item.itemName), document.tender_id,
+          VALUES (?,?,?,?,?,?,?,?)`).run(itemId, document.tender_id,
             pageId, item.itemName, item.manufacturer, item.processor, item.quantity, item.requirementType);
+        for (const requirement of item.requirements) {
+          db.prepare(`INSERT INTO tender_item_requirements
+            (id,tender_item_id,document_page_id,attribute,operator,value,unit,requirement_type,evidence)
+            VALUES (?,?,?,?,?,?,?,?,?)`).run(stableId(itemId, 'requirement', requirement.attribute, requirement.operator, JSON.stringify(requirement.value),
+              requirement.unit ?? '', requirement.requirementType, requirement.pageNumber, requirement.evidence), itemId,
+              stableId(document.id, 'page', requirement.pageNumber), requirement.attribute, requirement.operator,
+              requirement.value, requirement.unit, requirement.requirementType, requirement.evidence);
+        }
       }
       for (const extension of structured.extensions) {
         db.prepare(`INSERT INTO tender_extensions(id,tender_id,tender_document_id,previous_deadline,new_deadline,announced_at)
@@ -87,6 +96,7 @@ export class PassagesService {
         ORDER BY announced_at DESC, new_deadline DESC LIMIT 1`).get(document.tender_id) as { new_deadline: string } | undefined;
       if (latest) db.prepare(`UPDATE tenders SET submission_deadline=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`)
         .run(latest.new_deadline, document.tender_id);
+      db.prepare('UPDATE tender_documents SET structured_version=1 WHERE id=?').run(document.id);
       db.exec('COMMIT;');
       return db.prepare(`SELECT p.id,p.text FROM passages p JOIN document_pages pg ON pg.id=p.document_page_id
         WHERE pg.tender_document_id=? ORDER BY pg.page_number,p.chunk_index`).all(document.id) as { id: string; text: string }[];

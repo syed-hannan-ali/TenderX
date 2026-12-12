@@ -120,7 +120,7 @@ export function migrateDatabase(connection: DatabaseSync): void {
   connection.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
   try {
     const { user_version: version } = connection.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version > 3) throw new Error('Database schema is newer than this backend supports');
+    if (version > 4) throw new Error('Database schema is newer than this backend supports');
     if (version === 0) {
       connection.exec(ingestionSchema);
       connection.exec('PRAGMA user_version = 1;');
@@ -138,6 +138,48 @@ export function migrateDatabase(connection: DatabaseSync): void {
         ALTER TABLE tender_documents ADD COLUMN procurement_number TEXT;
         CREATE INDEX tender_documents_procurement ON tender_documents(procurement_number);
         PRAGMA user_version = 3;`);
+    }
+    if (version < 4) {
+      connection.exec(`CREATE TABLE tender_item_requirements (
+        id TEXT PRIMARY KEY NOT NULL,
+        tender_item_id TEXT NOT NULL REFERENCES tender_items(id) ON DELETE CASCADE,
+        document_page_id TEXT NOT NULL REFERENCES document_pages(id) ON DELETE RESTRICT,
+        attribute TEXT NOT NULL COLLATE NOCASE CHECK(length(trim(attribute))>0),
+        operator TEXT NOT NULL CHECK(operator IN ('=','!=','>','>=','<','<=','contains')),
+        value ANY NOT NULL CHECK(typeof(value) IN ('integer','real','text') AND (typeof(value)<>'text' OR length(trim(value))>0)),
+        unit TEXT COLLATE NOCASE CHECK(unit IS NULL OR length(trim(unit))>0),
+        requirement_type TEXT NOT NULL CHECK(requirement_type IN ('required','preferred','example')),
+        evidence TEXT NOT NULL CHECK(length(trim(evidence))>=8),
+        CHECK(operator NOT IN ('>','>=','<','<=') OR typeof(value) IN ('integer','real')),
+        CHECK(operator<>'contains' OR typeof(value)='text')
+      ) STRICT;
+      CREATE INDEX tender_item_requirements_item ON tender_item_requirements(tender_item_id);
+      CREATE INDEX tender_item_requirements_filter ON tender_item_requirements(attribute,unit,value,requirement_type);
+      CREATE INDEX tender_item_requirements_page ON tender_item_requirements(document_page_id);
+      CREATE TRIGGER item_requirements_source_insert BEFORE INSERT ON tender_item_requirements
+      WHEN NOT EXISTS (SELECT 1 FROM tender_items i JOIN document_pages ip ON ip.id=i.document_page_id
+        JOIN document_pages rp ON rp.id=NEW.document_page_id
+        WHERE i.id=NEW.tender_item_id AND ip.tender_document_id=rp.tender_document_id)
+      BEGIN SELECT RAISE(ABORT,'Requirement source page must belong to the item document'); END;
+      CREATE TRIGGER item_requirements_source_update BEFORE UPDATE OF tender_item_id,document_page_id ON tender_item_requirements
+      WHEN NOT EXISTS (SELECT 1 FROM tender_items i JOIN document_pages ip ON ip.id=i.document_page_id
+        JOIN document_pages rp ON rp.id=NEW.document_page_id
+        WHERE i.id=NEW.tender_item_id AND ip.tender_document_id=rp.tender_document_id)
+      BEGIN SELECT RAISE(ABORT,'Requirement source page must belong to the item document'); END;
+      CREATE TRIGGER item_requirements_parent_update BEFORE UPDATE OF document_page_id ON tender_items
+      WHEN EXISTS (SELECT 1 FROM tender_item_requirements r JOIN document_pages rp ON rp.id=r.document_page_id
+        JOIN document_pages np ON np.id=NEW.document_page_id
+        WHERE r.tender_item_id=OLD.id AND rp.tender_document_id<>np.tender_document_id)
+      BEGIN SELECT RAISE(ABORT,'Item change would invalidate requirement provenance'); END;
+      CREATE TRIGGER item_requirements_page_update BEFORE UPDATE OF tender_document_id ON document_pages
+      WHEN EXISTS (SELECT 1 FROM tender_item_requirements r JOIN tender_items i ON i.id=r.tender_item_id
+        JOIN document_pages ip ON ip.id=i.document_page_id JOIN document_pages rp ON rp.id=r.document_page_id
+        WHERE (rp.id=OLD.id OR ip.id=OLD.id)
+        AND CASE WHEN rp.id=OLD.id THEN NEW.tender_document_id ELSE rp.tender_document_id END
+          <>CASE WHEN ip.id=OLD.id THEN NEW.tender_document_id ELSE ip.tender_document_id END)
+      BEGIN SELECT RAISE(ABORT,'Page change would invalidate requirement provenance'); END;
+      ALTER TABLE tender_documents ADD COLUMN structured_version INTEGER NOT NULL DEFAULT 0 CHECK(structured_version>=0);
+      PRAGMA user_version=4;`);
     }
     connection.exec('COMMIT;');
   } catch (error) {

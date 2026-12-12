@@ -34,10 +34,10 @@ test('migrations are repeatable and persisted data survives database reopening',
   service = new DatabaseService(config);
   try {
     assert.equal(service.connection.prepare('SELECT count(*) AS count FROM tenders').get().count, 1);
-    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 4);
     assert.equal(service.connection.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
     assert.equal(service.connection.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table'").get().count, 7);
+    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table'").get().count, 8);
     assert.equal(service.connection.prepare("SELECT count(*) AS count FROM pragma_table_info('passages') WHERE name='embedding'").get().count, 0);
   } finally { service.onApplicationShutdown(); }
 });
@@ -52,7 +52,11 @@ test('document versions can share a resource URL while source records remain pro
 
 test('version 2 upgrades preserve document identity, existing pages and readiness', (t) => {
   const db = fixture(t);
-  db.exec(`DROP INDEX tender_documents_procurement;
+  db.exec(`DROP TABLE tender_item_requirements;
+    DROP TRIGGER item_requirements_parent_update;
+    DROP TRIGGER item_requirements_page_update;
+    ALTER TABLE tender_documents DROP COLUMN structured_version;
+    DROP INDEX tender_documents_procurement;
     ALTER TABLE tender_documents DROP COLUMN document_number;
     ALTER TABLE tender_documents DROP COLUMN procurement_number;
     UPDATE tender_documents SET ingestion_status='ready' WHERE id='doc-a';
@@ -60,6 +64,7 @@ test('version 2 upgrades preserve document identity, existing pages and readines
   migrateDatabase(db);
   assert.equal(db.prepare("SELECT ingestion_status,document_number FROM tender_documents WHERE id='doc-a'").get().ingestion_status, 'ready');
   assert.equal(db.prepare("SELECT document_number FROM tender_documents WHERE id='doc-a'").get().document_number, null);
+  assert.equal(db.prepare("SELECT structured_version FROM tender_documents WHERE id='doc-a'").get().structured_version, 0);
   assert.equal(db.prepare("SELECT tender_document_id FROM document_pages WHERE id='page-a'").get().tender_document_id, 'doc-a');
 });
 
@@ -100,7 +105,28 @@ test('a failed migration rolls back its partial work without deleting pre-existi
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 0);
   assert.equal(db.prepare('SELECT id FROM tender_extensions').get().id, 'keep-me');
   assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name='tenders'").get().count, 0);
-  db.exec('PRAGMA user_version=4');
+  db.exec('PRAGMA user_version=5');
   assert.throws(() => migrateDatabase(db), /newer/);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+});
+
+test('child requirements enforce typed comparisons, same-document evidence and provenance after parent edits', (t) => {
+  const db = fixture(t);
+  db.exec("INSERT INTO tender_documents(id,tender_id,title,document_type,resource_url) VALUES ('same-tender-doc','a','Other PDF','amendment','https://pitb.gov.pk/other.pdf')");
+  db.exec("INSERT INTO document_pages VALUES ('other-page','same-tender-doc',1,'Other PDF text','text')");
+  db.exec("INSERT INTO document_pages VALUES ('spec-page','doc-a',48,'Minimum 16 GB RAM','text')");
+  db.exec("INSERT INTO tender_items VALUES ('item','a','page-a','Laptop',NULL,NULL,10,'required')");
+  const insert = db.prepare('INSERT INTO tender_item_requirements VALUES (?,?,?,?,?,?,?,?,?)');
+  insert.run('ram', 'item', 'spec-page', 'ram', '>=', 16, 'GB', 'required', 'Minimum 16 GB RAM');
+  assert.throws(() => insert.run('wrong-doc', 'item', 'other-page', 'ram', '>=', 16, 'GB', 'required', 'Minimum 16 GB RAM'), /item document/);
+  assert.throws(() => insert.run('wrong-tender', 'item', 'page-b', 'ram', '>=', 16, 'GB', 'required', 'Minimum 16 GB RAM'), /item document/);
+  assert.throws(() => insert.run('string-bound', 'item', 'spec-page', 'ram', '>=', '16', 'GB', 'required', 'Minimum 16 GB RAM'), /CHECK/);
+  assert.throws(() => insert.run('bad-operator', 'item', 'spec-page', 'ram', 'approx', 16, 'GB', 'required', 'Minimum 16 GB RAM'), /CHECK/);
+  assert.throws(() => db.exec("UPDATE tender_item_requirements SET document_page_id='other-page' WHERE id='ram'"), /item document/);
+  assert.throws(() => db.exec("UPDATE tender_items SET document_page_id='other-page' WHERE id='item'"), /requirement provenance/);
+  assert.throws(() => db.exec("UPDATE document_pages SET tender_document_id='same-tender-doc' WHERE id='spec-page'"), /requirement provenance/);
+  assert.throws(() => db.exec("UPDATE document_pages SET tender_document_id='same-tender-doc' WHERE id='page-a'"), /requirement provenance/);
+  assert.throws(() => db.exec("DELETE FROM document_pages WHERE id='spec-page'"), /FOREIGN KEY/);
+  db.exec("DELETE FROM tender_items WHERE id='item'");
+  assert.equal(db.prepare('SELECT count(*) AS n FROM tender_item_requirements').get().n, 0);
 });
