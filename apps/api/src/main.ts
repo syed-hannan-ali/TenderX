@@ -3,11 +3,11 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { AppModule } from './app.module';
+import { ApiModule } from './api.module';
 import { ConfigService } from './config.service';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(ApiModule);
   app.setGlobalPrefix('api');
   app.enableShutdownHooks();
   const config = app.get(ConfigService).values;

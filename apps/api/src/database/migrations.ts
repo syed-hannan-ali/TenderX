@@ -120,10 +120,18 @@ export function migrateDatabase(connection: DatabaseSync): void {
   connection.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
   try {
     const { user_version: version } = connection.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version > 1) throw new Error('Database schema is newer than this backend supports');
+    if (version > 2) throw new Error('Database schema is newer than this backend supports');
     if (version === 0) {
       connection.exec(ingestionSchema);
       connection.exec('PRAGMA user_version = 1;');
+    }
+    if (version < 2) {
+      connection.exec(`ALTER TABLE tender_documents ADD COLUMN last_checked_at TEXT;
+        ALTER TABLE tender_documents ADD COLUMN next_retry_at TEXT;
+        ALTER TABLE tender_documents ADD COLUMN ingestion_attempts INTEGER NOT NULL DEFAULT 0 CHECK (ingestion_attempts >= 0);
+        CREATE INDEX tender_documents_resource ON tender_documents(tender_id,resource_url);
+        CREATE TABLE ingestion_worker_lock (name TEXT PRIMARY KEY NOT NULL, pid INTEGER NOT NULL CHECK(pid>0), token TEXT NOT NULL) STRICT;
+        PRAGMA user_version = 2;`);
     }
     connection.exec('COMMIT;');
   } catch (error) {

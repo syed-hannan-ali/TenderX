@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -6,7 +6,7 @@ import { ConfigService } from './config.service';
 import { migrateDatabase } from './database/migrations';
 
 @Injectable()
-export class DatabaseService implements OnModuleDestroy {
+export class DatabaseService implements OnApplicationShutdown {
   readonly connection: DatabaseSync;
 
   constructor(config: ConfigService) {
@@ -22,7 +22,7 @@ export class DatabaseService implements OnModuleDestroy {
     }
   }
 
-  onModuleDestroy() {
+  onApplicationShutdown() {
     this.connection.close();
   }
 }

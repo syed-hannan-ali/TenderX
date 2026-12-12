@@ -30,16 +30,16 @@ test('migrations are repeatable and persisted data survives database reopening',
   let service = new DatabaseService(config);
   service.connection.prepare('INSERT INTO tenders(id,title,issuing_authority,source_url) VALUES (?,?,?,?)')
     .run('persisted', 'Persisted tender', 'PITB', 'https://pitb.gov.pk/tendernotices');
-  service.onModuleDestroy();
+  service.onApplicationShutdown();
   service = new DatabaseService(config);
   try {
     assert.equal(service.connection.prepare('SELECT count(*) AS count FROM tenders').get().count, 1);
-    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 2);
     assert.equal(service.connection.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
     assert.equal(service.connection.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table'").get().count, 6);
+    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table'").get().count, 7);
     assert.equal(service.connection.prepare("SELECT count(*) AS count FROM pragma_table_info('passages') WHERE name='embedding'").get().count, 0);
-  } finally { service.onModuleDestroy(); }
+  } finally { service.onApplicationShutdown(); }
 });
 
 test('document versions can share a resource URL while source records remain protected', (t) => {
@@ -87,7 +87,7 @@ test('a failed migration rolls back its partial work without deleting pre-existi
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 0);
   assert.equal(db.prepare('SELECT id FROM tender_extensions').get().id, 'keep-me');
   assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name='tenders'").get().count, 0);
-  db.exec('PRAGMA user_version=2');
+  db.exec('PRAGMA user_version=3');
   assert.throws(() => migrateDatabase(db), /newer/);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
 });

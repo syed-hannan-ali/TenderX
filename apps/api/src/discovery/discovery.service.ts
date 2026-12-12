@@ -20,16 +20,17 @@ export class DiscoveryService {
     private readonly olostep: OlostepService,
   ) {}
 
-  async discover() {
+  async discover(signal?: AbortSignal) {
     const notices: TenderNotice[] = [];
     const visited = new Set<string>();
     const remainingPages: string[] = [];
     for (const source of this.config.values.ingestion.sourceUrls) {
       let url: string | null = source;
       for (let page = 0; url && page < this.config.values.ingestion.maxPagesPerSource; page++) {
+        signal?.throwIfAborted();
         if (visited.has(url)) throw new Error('PITB pagination repeated a listing URL');
         visited.add(url);
-        const listing = parsePitbListing(await this.olostep.scrapeListing(url), url);
+        const listing = parsePitbListing(await this.olostep.scrapeListing(url, undefined, signal), url);
         notices.push(...listing.notices);
         if (listing.nextPageUrl && visited.has(listing.nextPageUrl)) throw new Error('PITB pagination contains a cycle');
         url = listing.nextPageUrl;
