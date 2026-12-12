@@ -21,9 +21,12 @@ For a different backend port, export the same `API_PORT` when starting both apps
 
 - The first question creates a conversation with `POST /api/conversations`.
 - Every question sends `{ conversationId, message }` to `POST /api/chat`, including follow-ups.
-- The client consumes `meta`, `delta`, `citation`, `done` and `error` SSE events. The backend uses capped multi-step tools for SQL inventories, item specifications and PDF evidence. Complete inventory responses show stored-data coverage counts. Text appears while the model is generating it. An incomplete stream is shown as an error rather than a completed answer.
-- Inline citation numbers and source chips open the stored PDF at its physical `#page=N` position. Source labels are linked only when the backend supplies their metadata.
+- The client consumes `meta`, `status`, `inventory`, `delta`, `citation`, `done` and `error` SSE events. Progress reflects actual retrieval/generation work. Narrative text appears while the model generates it; an incomplete stream is an error.
+- Structured inventories use collapsed item cards with quantities and requirement counts. Search matches item names, properties, values and evidence; expand/collapse all controls keep every matching item's requirements available. Readable labels preserve extracted values and units, and **View evidence** reveals the original quotation. Existing coverage text remains in the answer.
+- Citation numbers, item sources and source chips open a source panel with the excerpt, PDF preview and a link to the physical `#page=N`. The panel becomes a drawer on narrow screens; Escape closes it and restores focus. Ctrl/Cmd-click on citation links still opens a separate tab. Embedded PDF rendering depends on browser support; the open-PDF link remains available.
+- Scrolling up pauses automatic following. **Jump to latest** returns to the bottom; sending a new question resumes following.
 - **Stop** aborts the request and marks partial output as incomplete. A completed turn remains stored on the backend; failed/cancelled generation is not a reliable completed answer.
+- Failed questions return to an empty composer without replacing a newer draft. **Retry response** replaces the failed answer in place. It first checks server history for that exact completed turn to recover a lost stream without generating a duplicate; otherwise it retries in the same conversation. Recovery after a disconnect can fall back to the saved Markdown answer.
 - **New chat** aborts the previous request and starts a fresh thread on the next question. Late events from the previous request cannot update the new chat.
 - The active conversation ID is held in the mounted tab. Reloading the page starts a new UI thread; stored history remains available through `GET /api/conversations/:id`. A saved-chat browser is outside this integration.
 - Enter sends; Shift+Enter inserts a newline. Messages are limited to 8,000 characters, matching the API.
@@ -40,6 +43,6 @@ npm run typecheck
 npm run build
 ```
 
-Frontend tests cover fragmented SSE/UTF-8, incremental delivery, conversation IDs on follow-ups, incomplete/error responses, cancellation and citation links. Backend regression tests run with `npm run test:api`.
+Frontend tests cover fragmented SSE/UTF-8, structured inventory validation, readable values, inventory search, retry recovery, conversation IDs on follow-ups, incomplete/error responses, cancellation and citation links. Backend regression tests run with `npm run test:api`.
 
 `npm run build` builds both workspaces. `npm start` runs the backend, which also serves the built frontend. Set `INGESTION_ENABLED=false` for a chat-only demo.

@@ -63,6 +63,9 @@ The response content type is `text/event-stream`. `curl -N` disables output buff
 event: meta
 data: {"conversationId":"..."}
 
+event: status
+data: {"message":"Finding relevant tender information…"}
+
 event: delta
 data: {"text":"Comparable projects are required [1]."}
 
@@ -74,6 +77,8 @@ data: {"conversationId":"...","messageId":"...","citations":1}
 ```
 
 - `meta`: confirms the conversation before retrieval/generation.
+- `status`: short progress text for actual retrieval tool executions and answer preparation; no model reasoning is exposed.
+- `inventory`: optional structured inventory for item-card clients; see below. Curl clients can ignore it and consume the complete Markdown deltas.
 - `delta`: incremental answer text, forwarded as Kimi produces it; reasoning is not forwarded.
 - `citation`: source page, document identity, supporting passage and clickable local PDF URL. Citation numbers match `[1]`, `[2]`, etc. in the answer.
 - `done`: model output and the completed turn/citations have been saved.
@@ -127,6 +132,10 @@ For an inventory request, the planner declares one selected tender and optional 
 
 The backend streams every returned item and requirement as Markdown, with page citations. Kimi does not rewrite or shorten that inventory. This avoids omitting rows through summarization or the narrative output-token limit. Additional narrative requests may use one final model response. The inventory response limit is 300,000 characters; larger requests must be narrowed explicitly rather than silently truncated. Unresolved source pages remain visible as unresolved links and are counted separately.
 
+Before the inventory deltas, an `inventory` event supplies `title`, `preamble`, `footer`, `markdownLength`, `requirementsRequested` and `items`. Each item has `id`, `itemNumber`, `itemName`, `quantity`, `manufacturer`, `lotNumber`, `requirementType`, `totalRequirements`, `sourceNumber` and `requirements`. Each requirement has `id`, `attribute`, `operator`, `value`, `unit`, `requirementType`, `evidence` and `sourceNumber`. Extracted scalar fields retain their stored string/number/null values. Source numbers are positive citation labels or null when unresolved.
+
+The structured event is limited to 800,000 UTF-8 bytes. Clients displaying it as cards skip the first `markdownLength` JavaScript string units of accumulated deltas, then render any appended narrative. Other clients render every delta normally. Canonical inventory `citation` events arrive before those deltas so card sources work while the response is still streaming; each citation is emitted once. The saved answer remains complete Markdown, with no new database schema.
+
 `done` includes additional metadata:
 
 ```json
@@ -141,7 +150,7 @@ The backend streams every returned item and requirement as Markdown, with page c
 }
 ```
 
-Coverage is included for inventory answers. All answers include the retrieval trace. The frontend continues to use the existing event names and renders the coverage header in the answer. Source labels resolve to real SQLite page coordinates and saved PDFs. No schema migration or re-ingestion is needed for these tools.
+Coverage is included for inventory answers. All answers include the retrieval trace. The frontend uses the structured inventory event for collapsible cards and preserves the existing coverage header. Source labels resolve to real SQLite page coordinates and saved PDFs. No schema migration or re-ingestion is needed for these tools.
 
 The API serializes requests within each conversation in one backend process. Different conversations can run independently. The frontend now uses these same endpoints; see [web setup and usage](../apps/web/README.md). Cross-process chat concurrency, authentication, uploads and a saved-chat browser are outside this MVP. API defaults remain loopback HTTP on port 3000.
 

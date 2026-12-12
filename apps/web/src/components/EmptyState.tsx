@@ -14,10 +14,10 @@ interface Example {
 }
 
 const EXAMPLES: Example[] = [
-  { icon: Sparkles, label: "Summarize the eligibility criteria for this tender" },
-  { icon: CalendarClock, label: "What is the submission deadline?" },
-  { icon: FileCheck2, label: "List the required compliance documents" },
-  { icon: Scale, label: "Compare the bid bond requirements" },
+  { icon: Sparkles, label: "Summarize the eligibility criteria for ITOPS-18" },
+  { icon: CalendarClock, label: "What is the submission deadline for ITOPS-18?" },
+  { icon: FileCheck2, label: "List all items and specifications for ITOPS-18" },
+  { icon: Scale, label: "What prior experience is required for ITOPS-18?" },
 ];
 
 export function EmptyState({ onPick }: { onPick: (text: string) => void }) {
@@ -29,7 +29,7 @@ export function EmptyState({ onPick }: { onPick: (text: string) => void }) {
           Ask TenderX
         </h1>
         <p className="mt-1.5 text-[var(--text-muted)]">
-          Click the box, then ask a question about your tender documents.
+          Start with a tender reference, then ask follow-up questions naturally.
         </p>
       </div>
       <div className="grid w-full max-w-[600px] grid-cols-1 gap-3 sm:grid-cols-2">

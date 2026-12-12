@@ -1,9 +1,12 @@
-import type { Citation } from "../types";
+import type { Citation, Inventory, Message } from "../types";
+import { parseInventory } from "./inventory.ts";
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
 
 export type ChatEvent =
   | { event: "meta"; data: { conversationId: string } }
+  | { event: "status"; data: { message: string } }
+  | { event: "inventory"; data: Inventory }
   | { event: "delta"; data: { text: string } }
   | { event: "citation"; data: Citation }
   | { event: "done"; data: { conversationId: string; messageId: string; citations: number } };
@@ -23,6 +26,7 @@ export async function createConversation(signal: AbortSignal): Promise<string> {
 }
 
 function citation(value: Record<string, unknown>): Citation {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid source citation");
   const { number, pageNumber, documentId, url } = value;
   if (!Number.isInteger(number) || Number(number) < 1 || !Number.isInteger(pageNumber) || Number(pageNumber) < 1
     || typeof documentId !== "string" || typeof value.pageId !== "string" || typeof value.title !== "string"
@@ -53,9 +57,13 @@ export async function readChatStream(response: Response, conversationId: string,
       if (body.conversationId !== conversationId) throw new Error("Conversation mismatch");
       started = true;
       onEvent({ event, data: { conversationId } });
-    } else if (["delta", "citation", "done"].includes(event)) {
+    } else if (["status", "inventory", "delta", "citation", "done"].includes(event)) {
       if (!started) throw new Error("Missing conversation metadata");
-      if (event === "delta") {
+      if (event === "status") {
+        if (typeof body.message !== "string" || body.message.length > 200) throw new Error("Invalid progress event");
+        onEvent({ event, data: { message: body.message } });
+      } else if (event === "inventory") onEvent({ event, data: parseInventory(body) });
+      else if (event === "delta") {
         if (typeof body.text !== "string") throw new Error("Invalid answer text");
         onEvent({ event, data: { text: body.text } });
       } else if (event === "citation") onEvent({ event, data: citation(body) });
@@ -107,4 +115,35 @@ export async function sendPrompt(conversationId: string, message: string, onEven
     signal,
   });
   await readChatStream(response, conversationId, onEvent);
+}
+
+export interface SavedMessage {
+  messageId: string;
+  sequenceNumber: number;
+  role: Message["role"];
+  content: string;
+  citations: Citation[];
+}
+
+export async function getConversation(conversationId: string, signal: AbortSignal): Promise<SavedMessage[]> {
+  const response = await fetch(`${API_BASE}/conversations/${encodeURIComponent(conversationId)}`, { signal });
+  await checkResponse(response);
+  const value = await response.json();
+  if (value?.conversationId !== conversationId || !Array.isArray(value.messages)) throw new Error("Invalid saved conversation");
+  return value.messages.map((row: unknown) => {
+    if (!row || typeof row !== "object") throw new Error("Invalid saved message");
+    const saved = row as Record<string, unknown>;
+    if (typeof saved.messageId !== "string" || !Number.isInteger(saved.sequenceNumber) || Number(saved.sequenceNumber) < 1
+      || !["user", "assistant"].includes(String(saved.role)) || typeof saved.content !== "string" || !Array.isArray(saved.citations)) throw new Error("Invalid saved message");
+    return { messageId: saved.messageId, sequenceNumber: Number(saved.sequenceNumber), role: saved.role as Message["role"],
+      content: saved.content, citations: saved.citations.map(source => citation(source as Record<string, unknown>)) };
+  });
+}
+
+export function findSavedAnswer(messages: SavedMessage[], baseSequence: number, question: string) {
+  const user = messages.find(row => row.sequenceNumber === baseSequence + 1);
+  const assistant = messages.find(row => row.sequenceNumber === baseSequence + 2);
+  if (user?.role === "user" && user.content === question && assistant?.role === "assistant") return assistant;
+  if (messages.some(row => row.sequenceNumber > baseSequence)) throw new Error("This conversation has advanced. Send your question again as a new message.");
+  return null;
 }

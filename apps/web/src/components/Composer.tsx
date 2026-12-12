@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Square } from "lucide-react";
 
 interface Props {
-  onSend: (text: string) => void;
+  onSend: (text: string) => Promise<boolean | undefined>;
   onStop: () => void;
   isLoading: boolean;
 }
@@ -19,10 +19,12 @@ export function Composer({ onSend, onStop, isLoading }: Props) {
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [value]);
 
-  const submit = () => {
-    if (!value.trim() || isLoading) return;
-    onSend(value);
+  const submit = async () => {
+    const question = value.trim();
+    if (!question || isLoading) return;
     setValue("");
+    const sent = await onSend(question);
+    if (sent === false) setValue(current => current || question);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {

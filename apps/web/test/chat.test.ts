@@ -87,3 +87,15 @@ test('only known citation labels become links; code and existing links stay inta
   assert.deepEqual(children.at(-2), { type: 'inlineCode', value: '[2]' });
   assert.deepEqual(children.at(-1), { type: 'link', url: 'https://example.com', children: [{ type: 'text', value: '[2]' }] });
 });
+
+test('progress and structured inventory events preserve values and row counts', async () => {
+  const requirement = { id: 'r1', attribute: 'storage_capacity', operator: '>=', value: 1.2, unit: 'metres', requirementType: 'required', evidence: '1.2 metres', sourceNumber: 2 };
+  const inventory = { title: 'ITOPS-18', preamble: 'Inventory', footer: '', markdownLength: 50, requirementsRequested: true, items: [
+    { id: 'i1', itemNumber: '01', itemName: 'Equipment', quantity: 10, manufacturer: null, lotNumber: '1', requirementType: 'required', totalRequirements: 1, sourceNumber: 2, requirements: [requirement] },
+  ] };
+  const events: any[] = [];
+  await readChatStream(response(meta + frame('status', { message: 'Reading PDF pages…' }) + frame('inventory', inventory) + frame('citation', source) + done), id, event => events.push(event));
+  assert.equal(events[1].data.message, 'Reading PDF pages…');
+  assert.deepEqual(events[2].data.items[0].requirements[0], requirement);
+  await assert.rejects(readChatStream(response(meta + frame('inventory', { ...inventory, items: [{ ...inventory.items[0], quantity: { invented: true } }] })), id, () => {}), /Invalid inventory item/);
+});
