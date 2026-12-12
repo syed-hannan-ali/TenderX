@@ -81,6 +81,15 @@ export class ChatTools {
     if (lot) { where += " AND CAST(json_extract(i.raw_extraction,'$.lotNumber') AS TEXT)=?"; params.push(lot); }
     return { where, params };
   }
+  inventoryManifest(args: Row) {
+    this.checkKeys(args,['tenderId','documentId','itemIds','itemQuery','lotNumber']);
+    const {where,params}=this.itemFilter(args);
+    const items=this.db.prepare(`SELECT i.id FROM tender_items i JOIN tender_documents d ON d.id=i.tender_document_id
+      WHERE ${where} ORDER BY d.rowid,i.rowid`).all(...params) as {id:string}[];
+    const requirements=this.db.prepare(`SELECT r.id FROM tender_item_requirements r JOIN tender_items i ON i.id=r.tender_item_id
+      JOIN tender_documents d ON d.id=i.tender_document_id WHERE ${where} ORDER BY d.rowid,i.rowid,r.rowid`).all(...params) as {id:string}[];
+    return {itemIds:items.map(r=>r.id),requirementIds:requirements.map(r=>r.id)};
+  }
   source(pageId: string): Omit<ChatCitation, 'number'> | undefined {
     return this.db.prepare(`SELECT p.id AS pageId,p.page_number AS pageNumber,d.id AS documentId,d.title,
       t.reference_number AS referenceNumber,substr(p.extracted_text,1,16000) AS text FROM document_pages p
