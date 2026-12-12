@@ -77,3 +77,27 @@ test('retrieval restricts searches to ready current document versions and return
   assert.equal(found[0].pageNumber, 48);
   assert.equal(found[0].text, '16 million and above');
 });
+
+test('general retrieval spans ready tenders and propagates cancellation to upstream requests', async (t) => {
+  const {db,service}=fixture(t);
+  for(const id of ['one','two']){
+    db.prepare('INSERT INTO tenders(id,title,issuing_authority,source_url) VALUES (?,?,?,?)').run(id,id,'PITB','url');
+    db.prepare("INSERT INTO tender_documents(id,tender_id,title,document_type,resource_url,ingestion_status) VALUES (?,?,?,'bidding_document',?,'ready')").run('d'+id,id,id,id);
+    db.prepare('INSERT INTO document_pages VALUES (?,?,?,?,?)').run('pg'+id,'d'+id,1,id,'text');
+    db.prepare('INSERT INTO passages VALUES (?,?,?,?,?)').run('p'+id,'pg'+id,0,id,null);
+  }
+  const cancellation=new AbortController();
+  const mock=async(url,options)=>{
+    assert.ok(options.signal);
+    if(url.includes('/indexes/'))return response(host);
+    if(url.endsWith('/embed'))return response({data:[{values:Array(1024).fill(.1)}]});
+    assert.deepEqual(JSON.parse(options.body).filter,{tender_document_id:{$in:['done','dtwo']}});
+    return response({matches:[{id:'pone',score:.9},{id:'ptwo',score:.8}]});
+  };
+  const found=await service.search('Across tenders',null,mock,cancellation.signal);
+  assert.deepEqual(found.map(p=>p.tenderId),['one','two']);
+  assert.equal(found[0].pageId,'pgone');
+  assert.deepEqual(await service.search('Unavailable',[],()=>assert.fail('No remote request')),[]);
+  cancellation.abort();
+  await assert.rejects(service.search('Cancelled',null,async(_url,options)=>{options.signal.throwIfAborted();},cancellation.signal),/failed|timed out/);
+});

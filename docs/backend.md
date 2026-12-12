@@ -117,6 +117,12 @@ Schema version 8 implements `conversations`, `messages` and `citations`. A conve
 
 Completed user/assistant turns and their citations are saved in one short transaction after generation. No database write transaction is held open during model generation. Failed or cancelled generation does not save a partial turn. Conversation history survives API restarts. Source page records remain protected while citations reference them.
 
+## Contextual chat generation
+
+General retrieval can search all ready/current documents or a per-question set of tender IDs. Conversation history is loaded from SQLite. A short Kimi context-resolution request rewrites follow-ups into a standalone question and chooses the current tender scope; general catalogue questions can choose all documents, and the next message can select another tender. This is not a conversation-level document binding. Model scope IDs are restricted to the actual ready catalogue; no model-generated SQL is executed.
+
+Pinecone returns passage IDs that are resolved to authoritative SQLite source pages. The answer model receives those passages, source labels and recent conversation history. Its text deltas are forwarded as they arrive, without forwarding reasoning. Only citation labels present in the supplied source set can be saved. Completed turns are committed after model completion, and per-conversation concurrency is serialized within the single API process. Client disconnects and server shutdown cancel upstream work; shutdown waits for active chat work before closing SQLite.
+
 ## Full-text item search
 
 Schema version 6 adds the SQLite FTS5 virtual table `item_search`. It is a derived keyword index; `tender_items` and `tender_item_requirements` remain the source of record, with their columns and validation unchanged.
