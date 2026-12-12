@@ -122,9 +122,13 @@ Completed user/assistant turns and their citations are saved in one short transa
 
 ## Contextual chat generation
 
-General retrieval can search all ready/current documents or a per-question set of tender IDs. Conversation history is loaded from SQLite. A short Kimi context-resolution request rewrites follow-ups into a standalone question and chooses the current tender scope; general catalogue questions can choose all documents, and the next message can select another tender. This is not a conversation-level document binding. Model scope IDs are restricted to the actual ready catalogue; no model-generated SQL is executed.
+Chat uses a bounded multi-step JSON planner and eight read-only tools for tender lookup, details, documents, items, item requirements, deadline history, Pinecone passages and physical PDF pages. SQL is predefined and parameterized. The current question and recent thread history determine scope; conversations retain no tender/PDF binding. See [the tool contract and limits](chat.md#retrieval-and-mvp-limits).
 
-Pinecone returns passage IDs that are resolved to authoritative SQLite source pages. The answer model receives those passages, source labels and recent conversation history. Its text deltas are forwarded as they arrive, without forwarding reasoning. Only citation labels present in the supplied source set can be saved. Completed turns are committed after model completion, and per-conversation concurrency is serialized within the single API process. Client disconnects and server shutdown cancel upstream work; shutdown waits for active chat work before closing SQLite.
+Each question allows eight tool executions, four planning rounds, a 180-second retrieval window and a 300-second overall deadline. Identical calls are blocked and two rounds without new results stop retrieval. Automatic inventory coverage repair shares the eight-call budget. There is at most one final narrative model request; full inventories are streamed directly from canonical rows.
+
+Inventory coverage compares IDs against the current matching stored rows, including every child requirement when requested. Pagination, truncated page text and semantic-search coverage are explicit. A partial response is labeled partial. Source ownership, actual PDF page coordinates and assistant-only citations remain enforced; unresolved extraction references are retained and counted rather than fabricated. Quantities, values and quotations remain unreviewed.
+
+Text deltas and citation events retain the existing public contract. Completed turns commit atomically after streaming/generation; per-thread concurrency remains serialized in one backend process. Disconnects and shutdown cancel upstream work, and SQLite stays open until active chat work stops. `done` adds retrieval counts/stop reasons and inventory coverage. No new tables or ingestion pass are required.
 
 ## Full-text item search
 
@@ -165,7 +169,7 @@ LIMIT 20;
 
 Application callers must bind the MATCH expression and date filters as parameters. A query such as `MacBook AND M1` can match the item name and quotations on different pages of that same item. It cannot combine evidence from two different items. Reliable numeric comparisons require reconciled numeric values, compatible source units and the applicable operators; FTS does not interpret a phrase as a numeric threshold or determine whether a model is mandatory.
 
-Resolve citations by joining the matched item to its child requirements and their physical source pages; an aggregated FTS hit is not itself a single-page citation. Searchable index content is not proof that ingestion is ready: consumers must filter ready/current documents and inspect amendments. Coverage is limited to stored items and quotations, not all source PDF text. This index has no separate keyword-search HTTP endpoint; chat currently retrieves semantic passages. See [SQLite FTS5](https://www.sqlite.org/fts5.html).
+Resolve citations by joining the matched item to its child requirements and their physical source pages; an aggregated FTS hit is not itself a single-page citation. Searchable index content is not proof that ingestion is ready: consumers must filter ready/current documents and inspect amendments. Coverage is limited to stored items and quotations, not all source PDF text. This index has no separate keyword-search HTTP endpoint; the internal chat `searchTenders` tool can use it alongside canonical SQL and semantic retrieval. See [SQLite FTS5](https://www.sqlite.org/fts5.html).
 
 ## Pinecone
 

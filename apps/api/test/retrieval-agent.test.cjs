@@ -65,3 +65,18 @@ test('unreviewed and unresolved extraction rows remain visible and Markdown cann
  assert.equal(result.coverage.complete,true);assert.equal(result.coverage.uncitedRequirements,1);assert.equal(result.renderedRequirementIds.length,327);
  const text=result.parts.join('');assert.ok(!text.includes('[999]'));assert.ok(text.includes('&lt;script&gt;'));assert.ok(text.includes('Source page unresolved'));
 });
+
+test('coverage repair traverses requirement pages under the same budget',async t=>{
+ const{tools,db}=fixture(t);
+ for(let n=327;n<727;n++)db.prepare("INSERT INTO tender_item_requirements(id,tender_item_id,document_page_id,attribute,value) VALUES (?,'i1','p1','extra',?)").run('r'+n,n);
+ const state=await retrieve(tools,async()=>plan([],true,target),signal());
+ assert.equal(state.toolCalls,3);assert.equal(inventoryRows(tools,state).coverage.returnedRequirements,727);assert.equal(inventoryRows(tools,state).coverage.complete,true);
+ assert.deepEqual(state.observations.filter(o=>o.result?.tool==='getItemRequirements').map(o=>o.result.coverage.offset),[0,500]);
+});
+
+test('item-filter order is normalized and requested requirement coverage cannot be downgraded',async t=>{
+ const{tools}=fixture(t);
+ const selection={tenderId:'t',itemIds:['i1','i2'],includeRequirements:true};
+ const state=await retrieve(tools,async s=>s.rounds===1?plan([{tool:'getTenderItems',args:{tenderId:'t',itemIds:['i2','i1'],offset:0}}],false,selection):plan([],true,{...selection,includeRequirements:false}),signal());
+ assert.equal(state.inventory.includeRequirements,true);assert.equal(inventoryRows(tools,state).coverage.returnedItems,2);assert.equal(inventoryRows(tools,state).coverage.complete,true);
+});

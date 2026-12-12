@@ -21,7 +21,7 @@ For a different backend port, export the same `API_PORT` when starting both apps
 
 - The first question creates a conversation with `POST /api/conversations`.
 - Every question sends `{ conversationId, message }` to `POST /api/chat`, including follow-ups.
-- The client consumes `meta`, `delta`, `citation`, `done` and `error` SSE events. Text appears while the model is generating it. An incomplete stream is shown as an error rather than a completed answer.
+- The client consumes `meta`, `delta`, `citation`, `done` and `error` SSE events. The backend uses capped multi-step tools for SQL inventories, item specifications and PDF evidence. Complete inventory responses show stored-data coverage counts. Text appears while the model is generating it. An incomplete stream is shown as an error rather than a completed answer.
 - Inline citation numbers and source chips open the stored PDF at its physical `#page=N` position. Source labels are linked only when the backend supplies their metadata.
 - **Stop** aborts the request and marks partial output as incomplete. A completed turn remains stored on the backend; failed/cancelled generation is not a reliable completed answer.
 - **New chat** aborts the previous request and starts a fresh thread on the next question. Late events from the previous request cannot update the new chat.

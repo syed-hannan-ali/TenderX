@@ -94,8 +94,8 @@ export async function retrieve(tools: ChatTools, plan: (state: RetrievalState, s
       state.narrative ||= next.narrative;
       if(next.inventory) {
         tools.inventoryManifest(inventoryFilters(next.inventory));
-        if(state.inventory&&canonical(state.inventory)!==canonical(next.inventory))throw new Error('Inventory target changed during retrieval');
-        state.inventory=next.inventory;
+        if(state.inventory&&canonical(inventoryFilters(state.inventory))!==canonical(inventoryFilters(next.inventory)))throw new Error('Inventory target changed during retrieval');
+        state.inventory={...next.inventory,includeRequirements:!!state.inventory?.includeRequirements||next.inventory.includeRequirements};
       }
       let progress=false;
       for(const call of next.calls) {

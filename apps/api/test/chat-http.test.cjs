@@ -10,7 +10,7 @@ function request(port,path,body,onData){return new Promise((resolve,reject)=>{
  });req.on('error',error=>{if(error.code!=='ECONNRESET')reject(error)});req.end(body===undefined?undefined:JSON.stringify(body));});}
 const events=raw=>raw.split('\n\n').filter(part=>part.startsWith('event:')).map(part=>({event:part.split('\n')[0].slice(7),data:JSON.parse(part.split('\n').find(line=>line.startsWith('data:')).slice(6))}));
 const sse=(text,finish='stop')=>new Response('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\ndata: '+JSON.stringify({choices:[{delta:{},finish_reason:finish}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
-async function fixture(t,answer){
+async function fixture(t,answer,planner){
  const root=mkdtempSync(join(tmpdir(),'tenderx-http-'));const previous={};const env={SQLITE_PATH:':memory:',DOCUMENT_STORAGE_PATH:join(root,'documents'),INGESTION_ENABLED:'false',KIMI_API_KEY:'test-kimi',PINECONE_API_KEY:'test-pinecone'};
  for(const[key,value]of Object.entries(env)){previous[key]=process.env[key];process.env[key]=value;}
  const app=await NestFactory.create(ApiModule,{logger:false});app.setGlobalPrefix('api');const db=app.get(DatabaseService).connection;
@@ -22,7 +22,7 @@ async function fixture(t,answer){
   const body=options.body&&JSON.parse(options.body);calls.push({url,body});
   if(url.includes('chat/completions')){
    assert.equal(body.stream,true);
-   if(body.response_format)return sse(JSON.stringify({query:'Prior experience for ITOPS-18',tenderIds:['t']}));
+   if(body.response_format)return sse(JSON.stringify(planner??{calls:[{tool:'searchTenderPassages',args:{query:'Prior experience for ITOPS-18',tenderIds:['t']}}],finish:true,inventory:null}));
    return answer?answer(options):sse('Comparable projects [1] worth PKR 16 million [2].');
   }
   if(url.includes('/indexes/'))return new Response(JSON.stringify({host:'test.example.pinecone.io',dimension:1024,metric:'cosine',status:{ready:true}}));
@@ -65,4 +65,15 @@ test('stream errors leave no completed turn and client disconnect cancels upstre
  const c=f.repo.create();const failure=await request(f.port,'/api/chat',{conversationId:c.conversationId,message:'Question'});assert.equal(events(failure.raw).at(-1).event,'error');assert.equal(f.repo.history(c.conversationId).length,0);
  mode='cancel';await request(f.port,'/api/chat',{conversationId:c.conversationId,message:'Question'},(raw,req)=>{if(raw.includes('event: delta'))req.destroy();});await closed;
  assert.equal(f.repo.history(c.conversationId).length,0);
+});
+
+test('HTTP inventory response includes every item and requirement, coverage counts and clickable citations',{timeout:10000},async t=>{
+ const f=await fixture(t,undefined,{calls:[],finish:true,inventory:{tenderId:'t',includeRequirements:true}});
+ for(let i=1;i<=28;i++)f.db.prepare("INSERT INTO tender_items(id,tender_id,tender_document_id,document_page_id,item_name,quantity,raw_extraction) VALUES (?,'t',?,'p47',?,?,?)").run('i'+i,doc,'Equipment '+i,i,JSON.stringify({itemNumber:i}));
+ for(let n=0;n<327;n++)f.db.prepare("INSERT INTO tender_item_requirements(id,tender_item_id,document_page_id,attribute,value,evidence) VALUES (?,?,?,?,?,?)").run('r'+n,'i'+(n%28+1),n%2?'p48':'p47','specification_'+n,n,'Source '+n);
+ const c=f.repo.create();const result=await request(f.port,'/api/chat',{conversationId:c.conversationId,message:'List all 28 items and their requirements'});
+ const output=events(result.raw);const content=output.filter(e=>e.event==='delta').map(e=>e.data.text).join('');
+ assert.equal((content.match(/^### Item /gm)||[]).length,28);assert.equal((content.match(/^- \*\*specification/gm)||[]).length,327);
+ const done=output.at(-1);assert.equal(done.event,'done');assert.deepEqual(done.data.coverage,{totalItems:28,returnedItems:28,totalRequirements:327,returnedRequirements:327,requirementsRequested:true,complete:true,uncitedItems:0,uncitedRequirements:0});
+ assert.equal(done.data.retrieval.toolCalls,2);assert.ok(output.filter(e=>e.event==='citation').every(e=>e.data.url.includes(`/api/documents/${doc}/file#page=`)));
 });

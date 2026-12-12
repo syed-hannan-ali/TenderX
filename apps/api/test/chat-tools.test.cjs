@@ -19,7 +19,7 @@ test('all eight retrieval tools use canonical data, current versions and source 
  const docs=await f.call('listTenderDocuments',{tenderId:'t'});assert.equal(docs.rows.find(r=>r.id==='old').isCurrentReady,0);assert.equal(docs.rows.find(r=>r.id==='pending').isCurrentReady,0);
  assert.equal((await f.call('getDeadlineHistory',{tenderId:'t'})).rows[0].reconciliationStatus,'unreviewed');
  assert.equal((await f.call('searchTenders',{reference:'ITOPS-18',startDate:'2026-12-01',endDate:'2026-12-31',itemQuery:'MacBook AND RAM'})).coverage.total,1);
- await f.call('searchTenderPassages',{query:'Experience?',tenderIds:['t']});assert.equal(f.searches.length,1);
+ const semantic=await f.call('searchTenderPassages',{query:'Experience?',tenderIds:['t']});assert.equal(f.searches.length,1);assert.equal(semantic.coverage.exhaustive,false);assert.equal(semantic.coverage.scope,'semantic_matches');
  assert.equal((await f.call('readDocumentPages',{documentId:'d',startPage:1,endPage:2})).rows.length,2);
  assert.equal(f.tools.source('p1').pageNumber,1);assert.equal(f.tools.source('unknown'),undefined);
 });

@@ -10,7 +10,7 @@ export type ToolName = 'searchTenders' | 'getTenderDetails' | 'listTenderDocumen
 export interface ToolCall { tool: ToolName; args: Row }
 export interface ToolResult {
   tool: ToolName; args: Row; rows: Row[];
-  coverage: { total: number; returned: number; offset: number; nextOffset: number | null; hasMore: boolean };
+  coverage: { total: number; returned: number; offset: number; nextOffset: number | null; hasMore: boolean; exhaustive: boolean; scope: string };
 }
 export const toolDescriptions = {
   searchTenders: 'Find ready tenders. Optional reference, keyword (title), itemQuery (FTS5 words/phrases/boolean), startDate, endDate (YYYY-MM-DD), offset. Returns tender IDs; 50 per page.',
@@ -61,7 +61,7 @@ export class ChatTools {
     const total = (this.db.prepare(`SELECT count(*) AS n FROM (${sql})`).get(...params) as { n: number }).n;
     const rows = this.db.prepare(`${sql} ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset) as Row[];
     const nextOffset = offset + rows.length < total ? offset + rows.length : null;
-    return { tool, args, rows, coverage: { total, returned: rows.length, offset, nextOffset, hasMore: nextOffset !== null } };
+    return { tool, args, rows, coverage: { total, returned: rows.length, offset, nextOffset, hasMore: nextOffset !== null, exhaustive:offset===0&&nextOffset===null,scope:'matching_database_rows' } };
   }
   private tender(args: Row) {
     const id = this.text(args, 'tenderId', true, 100)!;
@@ -118,7 +118,7 @@ export class ChatTools {
     if (tool === 'searchTenderPassages') {
       this.checkKeys(args,['query','tenderIds']);
       const rows = await this.pinecone.search(this.text(args,'query',true)!,this.ids(args,'tenderIds')??null,undefined,signal);
-      return { tool,args,rows: rows as unknown as Row[],coverage:{total:rows.length,returned:rows.length,offset:0,nextOffset:null,hasMore:false} };
+      return { tool,args,rows: rows as unknown as Row[],coverage:{total:rows.length,returned:rows.length,offset:0,nextOffset:null,hasMore:false,exhaustive:false,scope:'semantic_matches'} };
     }
     if (tool === 'readDocumentPages') {
       this.checkKeys(args,['documentId','startPage','endPage','textOffset']);
@@ -132,7 +132,7 @@ export class ChatTools {
         WHERE p.tender_document_id=? AND p.page_number BETWEEN ? AND ? ORDER BY p.page_number`).all(offset+1,id,start,end) as Row[];
       const rows=pages.map(p=>({...p,textOffset:offset,textHasMore:Number(p.textLength)>offset+16000,
         nextTextOffset:Number(p.textLength)>offset+16000?offset+16000:null}));
-      return {tool,args,rows,coverage:{total:end-start+1,returned:rows.length,offset:0,nextOffset:null,hasMore:rows.length!==end-start+1||rows.some(r=>r.textHasMore)}};
+      return {tool,args,rows,coverage:{total:end-start+1,returned:rows.length,offset:0,nextOffset:null,hasMore:rows.length!==end-start+1||rows.some(r=>r.textHasMore),exhaustive:rows.length===end-start+1&&!rows.some(r=>r.textHasMore),scope:'requested_page_range'}};
     }
     if (tool === 'getTenderItems' || tool === 'getItemRequirements') {
       this.checkKeys(args,['tenderId','documentId','itemIds','itemQuery','lotNumber','offset']);
