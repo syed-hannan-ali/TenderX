@@ -76,4 +76,11 @@ test('HTTP inventory response includes every item and requirement, coverage coun
  assert.equal((content.match(/^### Item /gm)||[]).length,28);assert.equal((content.match(/^- \*\*specification/gm)||[]).length,327);
  const done=output.at(-1);assert.equal(done.event,'done');assert.deepEqual(done.data.coverage,{totalItems:28,returnedItems:28,totalRequirements:327,returnedRequirements:327,requirementsRequested:true,complete:true,uncitedItems:0,uncitedRequirements:0});
  assert.equal(done.data.retrieval.toolCalls,2);assert.ok(output.filter(e=>e.event==='citation').every(e=>e.data.url.includes(`/api/documents/${doc}/file#page=`)));
+ const structured=output.find(e=>e.event==='inventory').data;
+ assert.equal(structured.items.length,28);assert.equal(structured.items.reduce((n,i)=>n+i.requirements.length,0),327);
+ assert.equal(structured.markdownLength,content.length);assert.ok(content.startsWith(structured.preamble));
+ assert.ok(output.findIndex(e=>e.event==='citation')<output.findIndex(e=>e.event==='delta'));
+ assert.equal(new Set(output.filter(e=>e.event==='citation').map(e=>e.data.number)).size,2);
+ assert.ok(output.some(e=>e.event==='status'&&e.data.message.includes('technical requirements')));
+
 });

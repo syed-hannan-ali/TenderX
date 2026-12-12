@@ -60,7 +60,7 @@ function parsePlan(source: string) {
   return {calls:plan.calls,finish:plan.finish,inventory:plan.inventory??null,narrative:plan.narrative??false};
 }
 
-export async function retrieve(tools: ChatTools, plan: (state: RetrievalState, signal: AbortSignal)=>Promise<string>, cancellation: AbortSignal): Promise<RetrievalState> {
+export async function retrieve(tools: ChatTools, plan: (state: RetrievalState, signal: AbortSignal)=>Promise<string>, cancellation: AbortSignal, onTool?: (tool: ToolCall['tool'])=>Promise<void>): Promise<RetrievalState> {
   const state:RetrievalState={observations:[],inventory:null,rounds:0,toolCalls:0,stopReason:null,narrative:false};
   const timeout=AbortSignal.timeout(retrievalLimits.retrievalMs);
   const signal=AbortSignal.any([cancellation,timeout]);
@@ -76,6 +76,7 @@ export async function retrieve(tools: ChatTools, plan: (state: RetrievalState, s
     if(seen.has(key)){state.observations.push({call,error:'Identical call blocked; use existing results'});return false;}
     if(state.toolCalls>=retrievalLimits.calls){state.stopReason='tool_call_limit';return false;}
     seen.add(key);state.toolCalls++;
+    await onTool?.(call.tool);
     try {
       const result=await tools.execute(call,signal);
       signal.throwIfAborted();

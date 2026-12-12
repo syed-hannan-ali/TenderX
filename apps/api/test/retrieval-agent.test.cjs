@@ -80,3 +80,9 @@ test('item-filter order is normalized and requested requirement coverage cannot 
  const state=await retrieve(tools,async s=>s.rounds===1?plan([{tool:'getTenderItems',args:{tenderId:'t',itemIds:['i2','i1'],offset:0}}],false,selection):plan([],true,{...selection,includeRequirements:false}),signal());
  assert.equal(state.inventory.includeRequirements,true);assert.equal(inventoryRows(tools,state).coverage.returnedItems,2);assert.equal(inventoryRows(tools,state).coverage.complete,true);
 });
+
+test('progress describes actual tool executions and does not count blocked duplicates',async t=>{
+ const{tools}=fixture(t);const progress=[];
+ const state=await retrieve(tools,async()=>plan([{tool:'getTenderDetails',args:{tenderId:'t'}}],false),signal(),async tool=>{progress.push(tool);});
+ assert.equal(state.toolCalls,1);assert.deepEqual(progress,['getTenderDetails']);
+});

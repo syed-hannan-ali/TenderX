@@ -69,6 +69,7 @@ export class ChatService implements BeforeApplicationShutdown {
       try {
         signal.throwIfAborted();
         await emit('meta', { conversationId });
+        await emit('status',{message:'Finding relevant tender information…'});
         const context: ModelMessage[] = history.map(row => ({ role: row.role,
           content: row.content.length>12000?row.content.slice(0,12000)+' [Earlier message shortened; retrieve current data]':row.content }));
         const previousSources = history.flatMap(row => row.citations.map(citation => ({ title: citation.title, referenceNumber: citation.referenceNumber })));
@@ -84,8 +85,14 @@ For any requested item list, quantities, BOQ, item specifications or item-specif
 For a straightforward inventory request with a known tender, set inventory and finish:true; the backend automatically reads all matching item/requirement pages within the same call budget. The complete stored list is formatted by the backend. For additional narrative requests (eligibility/experience/contract clauses) set narrative:true and retrieve their evidence as well. Pure narrative questions use inventory:null. Explanatory answers should have physical PDF evidence from searchTenderPassages/readDocumentPages. Read page ranges when excerpts are insufficient. FTS locates keywords; only canonical rows establish inventory counts. Unreviewed extraction is retained, not verified. Prefer original technical specifications; identify amendments and document versions rather than treating an older version as current.
 Use optional filters only when actually requested. Missing JSON fields are omitted rather than null. Use offset/nextOffset to finish pages. Tool previews may be shortened; coverage refers to the full stored tool result. Stop on sufficient evidence, unavailable data or exhausted budgets.`},
           ...context,{role:'user',content:`CURRENT QUESTION: ${message}\nRETRIEVAL STATE: ${JSON.stringify({rounds:state.rounds,toolCalls:state.toolCalls,remainingCalls:retrievalLimits.calls-state.toolCalls,
-            inventory:state.inventory,coverage:inventoryRows(this.tools,state)?.coverage,observations:plannerObservations(state)})}`}],retrievalSignal,true),signal);
+            inventory:state.inventory,coverage:inventoryRows(this.tools,state)?.coverage,observations:plannerObservations(state)})}`}],retrievalSignal,true),signal,async tool=>{
+          const messages={searchTenders:'Finding matching tenders…',getTenderDetails:'Reading tender details…',listTenderDocuments:'Checking tender documents…',
+            getTenderItems:'Retrieving procurement items…',getItemRequirements:'Retrieving technical requirements…',getDeadlineHistory:'Checking deadline notices…',
+            searchTenderPassages:'Searching tender evidence…',readDocumentPages:'Reading PDF pages…'};
+          await emit('status',{message:messages[tool]});
+        });
         signal.throwIfAborted();
+        await emit('status',{message:'Preparing your answer…'});
         const inventory=inventoryAnswer(this.tools,state);
         const sources:ChatCitation[]=[...(inventory?.citations??[])];
         const sourceByPage=new Map(sources.map(source=>[source.pageId,source]));
@@ -99,6 +106,11 @@ Use optional filters only when actually requested. Missing JSON fields are omitt
           const source=this.tools.source(row.pageId);if(!source)continue;
           const citation={...source,number:sources.length+1,text:typeof row.text==='string'?row.text:source.text};
           sources.push(citation);sourceByPage.set(source.pageId,citation);
+        }
+        const sentSources=new Set<number>();
+        if(inventory){
+          await emit('inventory',inventory.inventory);
+          for(const source of inventory.citations){await emit('citation',source);sentSources.add(source.number);}
         }
         let answer='';
         const output=async(text:string)=>{signal.throwIfAborted();answer+=text;await emit('delta',{text});};
@@ -114,7 +126,7 @@ Use optional filters only when actually requested. Missing JSON fields are omitt
         if (labels.some(label => !Number.isInteger(label) || label < 1 || label > sources.length)) throw new Error('The answer referenced an unavailable citation; no turn was saved');
         const used = sources.filter(source => labels.includes(source.number));
         const messageId = this.repository.saveTurn(conversationId, message, answer, used);
-        for (const citation of used) await emit('citation', citation);
+        for (const citation of used) if(!sentSources.has(citation.number))await emit('citation', citation);
         await emit('done', { conversationId, messageId, citations: used.length, ...(inventory?{coverage:inventory.coverage}:{}),
           retrieval:{rounds:state.rounds,toolCalls:state.toolCalls,stopReason:state.stopReason} });
       } finally { this.active.delete(conversationId); }
