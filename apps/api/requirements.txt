@@ -1,0 +1,3 @@
+# Python 3.12 is recommended. Install into .data/docling-venv.
+docling[rapidocr]==2.158.0
+sentencepiece==0.2.3

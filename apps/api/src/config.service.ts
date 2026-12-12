@@ -46,8 +46,10 @@ export function readConfiguration(env: NodeJS.ProcessEnv, root = PROJECT_ROOT) {
     olostep: { apiKey: text('OLOSTEP_API_KEY') },
     extraction: {
       provider: 'docling' as const,
-      command: text('DOCLING_COMMAND', 'docling'),
+      python: resolve(root, text('DOCLING_PYTHON', '.data/docling-venv/bin/python')),
       ocrEnabled: boolean('OCR_ENABLED', true),
+      maxPages: integer('MAX_PDF_PAGES', 300, 2000),
+      timeoutMs: integer('PDF_EXTRACTION_TIMEOUT_MINUTES', 30, 120) * 60_000,
     },
     pinecone: {
       apiKey: text('PINECONE_API_KEY'),
