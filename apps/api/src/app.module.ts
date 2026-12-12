@@ -8,6 +8,7 @@ import { DownloadService } from './ingestion/download.service';
 import { ExtractionService } from './ingestion/extraction.service';
 import { StructuredService } from './ingestion/structured.service';
 import { PassagesService } from './ingestion/passages.service';
+import { PineconeService } from './ingestion/pinecone.service';
 
-@Module({ providers: [ConfigService, DatabaseService, OlostepService, DiscoveryService, DownloadService, ExtractionService, StructuredService, PassagesService] })
+@Module({ providers: [ConfigService, DatabaseService, OlostepService, DiscoveryService, DownloadService, ExtractionService, StructuredService, PassagesService, PineconeService] })
 export class AppModule {}
