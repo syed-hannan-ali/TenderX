@@ -46,16 +46,16 @@ The worker runs only while the backend process is running. It does not create an
 8. **Index:** Pinecone-hosted E5 embeddings are generated in batches of 32, with truncation disabled. Records use `passages.id` and metadata `tender_id` / `tender_document_id`. No vector is stored in SQLite.
 9. **Verify:** a Pinecone query must reflect at least the last write's sequence number and return the document's evidence before its status becomes `ready`.
 
-Retrieval selects ready document versions and resolves returned IDs against SQLite for passage text and physical PDF pages. An internal search method supports verification; chat/public retrieval endpoints are still pending.
+Retrieval selects ready document versions and resolves returned IDs against SQLite for passage text and physical PDF pages. An internal search method supports verification; general streaming chat and citation routes are documented in [the curl chat guide](chat.md).
 
 ## Storage and schema
 
 | Location | Contents |
 | --- | --- |
-| `.data/app.sqlite` | Seven ingestion entity tables, a derived FTS5 item index and worker coordination state. |
+| `.data/app.sqlite` | Seven ingestion entities, three chat entities, a derived FTS5 item index and worker coordination state. |
 | `.data/documents/tenders/{tenderId}/{sha256}.pdf` | Immutable source files. Database paths are relative to `DOCUMENT_STORAGE_PATH`. |
 | `.data/extraction/{sha256}-docling-v2-{ocrEnabled}/pages.json` | Parsed tables, native fallback and OCR page text. |
-| `.data/structured/` | Validated Kimi results, keyed by document checksum and model/prompt configuration. |
+| `.data/structured/` | Raw Kimi replies and completed parsed JSON, keyed by document checksum and model/prompt configuration. |
 | `.data/chunks/` | Tokenizer input/output cache. |
 | `.data/models/` | Hugging Face models and tokenizer. RapidOCR may also cache models inside the local Python environment. |
 | `.data/ingestion-runs.jsonl` | Run summaries with counts, failures and timestamps. |
@@ -66,9 +66,11 @@ Downloads are checked even for ready versions, so replacement PDFs at the same s
 
 Schema version 5 moves legacy processor values into source-backed child requirements and removes `tender_items.processor`. Kimi must put processor/chipset specifications in the requirements array. Stop active ingestion before upgrading; the migration fails safely if a worker is active or a legacy processor cannot be supported by a quotation from its PDF. Existing PDFs, page/passages and Pinecone records are retained.
 
-Schema version 6 adds `item_search`, a derived FTS5 virtual table containing each item name and its distinct evidence quotations. It backfills existing items and stays synchronized through database triggers. `item_search_source` is an aggregation view; SQLite also creates internal shadow tables. Search results join back to canonical items/requirements for tender metadata and PDF page citations. The original requirements schema and extraction validation are unchanged. See the backend guide for a SQL example.
+Schema version 6 adds `item_search`, a derived FTS5 virtual table containing each item name and its distinct evidence quotations. It backfills existing items and stays synchronized through database triggers. `item_search_source` is an aggregation view; SQLite also creates internal shadow tables. Search results join back to canonical items/requirements for tender metadata and PDF page citations. FTS itself does not change extraction fields; schema version 7 describes the current permissive storage. See the backend guide for a SQL example.
 
 Schema version 7 retains raw model records, allows unresolved structured fields/pages, and removes the Kimi business-validation layer. All returned entries remain available for reconciliation. The original PDF text remains the source for chat citations. Existing constraints on real document ownership and physical page positions remain enforced. Old strict extractions (`structured_version < 2`) refresh on their next processing run.
+
+Schema version 8 adds general conversation threads, ordered messages and page citations. Conversations have no tender/PDF foreign key; every chat request requires its thread ID. See [curl chat usage](chat.md).
 
 Schema version 3 adds full `document_number` and normalized `procurement_number` fields. Parent matching happens before Kimi/indexing; downloaded files retain their existing relative path even if their document is subsequently assigned to another tender.
 

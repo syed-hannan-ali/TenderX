@@ -2,9 +2,9 @@
 
 ## Current scope
 
-The automatic ingestion pipeline is implemented: Olostep discovery, local PDF downloads and version checks, Docling/OCR extraction, Kimi structured extraction, page-scoped passages, Pinecone indexing and the scheduled worker. See [ingestion setup and operations](ingestion.md). Chat endpoints and frontend work remain outside this scope.
+The automatic ingestion pipeline is implemented: Olostep discovery, local PDF downloads and version checks, Docling/OCR extraction, Kimi structured extraction, page-scoped passages, Pinecone indexing and the scheduled worker. See [ingestion setup and operations](ingestion.md). General streaming chat with persistent threads and PDF citations is also implemented; see [curl chat usage](chat.md). Frontend work remains outside this scope.
 
-The approved full entity design is in [the schema reference](tenderx-schema.pdf). Conversations, messages and citations will be added when chat is implemented.
+The approved full entity design is in [the schema reference](tenderx-schema.pdf). Conversations, messages and citations are implemented as general threads without tender/PDF binding.
 
 ## Setup
 
@@ -20,7 +20,7 @@ npm run dev:api
 
 `db:migrate` builds the API, applies pending SQLite migrations, creates the local document directory, and exits. API startup also applies migrations automatically. `setup:pinecone` checks the hosted embedding model, creates the index if missing, verifies matching dimensions and metric, and waits for readiness. Repeating either command preserves existing data. Pinecone setup does not scrape documents, generate embeddings or upload records.
 
-`dev:api` starts only the backend. `/api` is reserved as the API prefix; HTTP routes are not implemented yet. It also starts the ingestion worker unless INGESTION_ENABLED=false. Set up the Python extraction environment and Kimi key first, as described in the ingestion guide.
+`dev:api` starts only the backend. `/api` is the API prefix; conversation, streaming chat and source PDF routes are described in the chat guide. It also starts the ingestion worker unless INGESTION_ENABLED=false. Set up the Python extraction environment and Kimi key first, as described in the ingestion guide.
 
 ## Configuration
 
@@ -87,7 +87,10 @@ The backend uses Node's built-in `node:sqlite`, without an ORM or additional dat
 | `document_pages` | Physical PDF page positions, extracted text and extraction method. |
 | `passages` | Page-scoped searchable text and embedding-model provenance. |
 | `tender_items` | Procurement line items, quantities and source pages. |
-| `tender_item_requirements` | Per-item specifications with typed values, comparisons, units and their own page evidence. |
+| `tender_item_requirements` | Unreviewed per-item specifications, raw JSON and resolvable source-page references. |
+| `conversations` | General anonymous threads, with no document/tender binding. |
+| `messages` | Ordered completed user/assistant turns. |
+| `citations` | Assistant answer labels, physical source pages and supporting passages. |
 
 Document/tender IDs are generated UUID strings. Page, passage and item IDs are deterministic UUIDs for repeat processing. Timestamps default to UTC ISO 8601 text. Unknown item attributes and quantities remain null. Vectors are stored in Pinecone; there is no SQLite embedding column.
 
@@ -125,7 +128,7 @@ Pinecone returns passage IDs that are resolved to authoritative SQLite source pa
 
 ## Full-text item search
 
-Schema version 6 adds the SQLite FTS5 virtual table `item_search`. It is a derived keyword index; `tender_items` and `tender_item_requirements` remain the source of record, with their columns and validation unchanged.
+Schema version 6 adds the SQLite FTS5 virtual table `item_search`. It is a derived keyword index; `tender_items` and `tender_item_requirements` remain the source of record, with their current unreviewed extraction fields; the search index does not impose additional business validation.
 
 | Field | Search behavior |
 | --- | --- |
@@ -145,8 +148,7 @@ SELECT t.id AS tender_id, t.title, i.id AS item_id, i.item_name,
        item_search.evidence_text
 FROM item_search
 JOIN tender_items i ON i.id = item_search.item_id
-JOIN document_pages pg ON pg.id = i.document_page_id
-JOIN tender_documents d ON d.id = pg.tender_document_id
+JOIN tender_documents d ON d.id = i.tender_document_id
 JOIN tenders t ON t.id = i.tender_id
 WHERE item_search MATCH 'MacBook'
   AND d.ingestion_status = 'ready'
@@ -161,9 +163,9 @@ ORDER BY rank
 LIMIT 20;
 ```
 
-Application callers must bind the MATCH expression and date filters as parameters. A query such as `MacBook AND M1` can match the item name and quotations on different pages of that same item. It cannot combine evidence from two different items. Numeric comparisons still use validated requirement values, compatible source units and the applicable operators; FTS does not interpret a phrase as a numeric threshold or determine whether a model is mandatory.
+Application callers must bind the MATCH expression and date filters as parameters. A query such as `MacBook AND M1` can match the item name and quotations on different pages of that same item. It cannot combine evidence from two different items. Reliable numeric comparisons require reconciled numeric values, compatible source units and the applicable operators; FTS does not interpret a phrase as a numeric threshold or determine whether a model is mandatory.
 
-Resolve citations by joining the matched item to its child requirements and their physical source pages; an aggregated FTS hit is not itself a single-page citation. Searchable index content is not proof that ingestion is ready: consumers must filter ready/current documents and inspect amendments. Coverage is limited to stored items and quotations, not all source PDF text. No public search/chat endpoint is added by this migration. See [SQLite FTS5](https://www.sqlite.org/fts5.html).
+Resolve citations by joining the matched item to its child requirements and their physical source pages; an aggregated FTS hit is not itself a single-page citation. Searchable index content is not proof that ingestion is ready: consumers must filter ready/current documents and inspect amendments. Coverage is limited to stored items and quotations, not all source PDF text. This index has no separate keyword-search HTTP endpoint; chat currently retrieves semantic passages. See [SQLite FTS5](https://www.sqlite.org/fts5.html).
 
 ## Pinecone
 
@@ -183,6 +185,6 @@ npm run typecheck
 npm run build
 ```
 
-The backend tests use temporary/in-memory databases, a captured public PITB listing fixture, and mocked Olostep/Pinecone HTTP responses. They cover migrations, source provenance, configuration, discovery, downloads, Kimi validation, Pinecone readiness, retries, concurrency and failure rollback. They do not make live scrape requests, run OCR or generate embeddings.
+The backend tests use temporary/in-memory databases, a captured public PITB listing fixture, and mocked Olostep/Pinecone HTTP responses. They cover migrations, source provenance, configuration, discovery, downloads, unreviewed Kimi record retention, contextual chat, streaming, PDF citation delivery, Pinecone readiness, retries, concurrency and failure rollback. Automated provider calls are mocked; HTTP tests bind temporary localhost ports. Live model/retrieval smoke tests are recorded separately in the review.
 
-Ingestion implementation is complete. The next product feature is the conversation and cited-chat backend, when requested.
+See [general curl chat](chat.md) for conversation creation, required thread IDs on every chat request, SSE event formats, history, citations and local MVP limits.

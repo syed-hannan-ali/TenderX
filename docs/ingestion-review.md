@@ -1,6 +1,6 @@
 # Ingestion stage reviews
 
-Reviewed for a single backend host, serial PDF processing, five listing pages and five documents per scheduled run by default. The live evaluation used PITB ITOPS-18 on 12 December 2026. Frontend and chat implementation are outside this change.
+Reviewed for a single backend host, serial PDF processing, five listing pages and five documents per scheduled run by default. The live evaluation used PITB ITOPS-18 on 12 December 2026. The earlier sections record the ingestion implementation; the final section records the general chat MVP. Frontend work remains outside scope.
 
 ## 1. Discovery commit
 
@@ -54,9 +54,9 @@ npm run verify:itops18
 
 The initial automated suite contained 48 backend tests and 2 Python chunk tests; later changes add regression coverage below. See [ingestion operations](ingestion.md) for setup, limits, cache locations, cancellation, retries and troubleshooting.
 
-## Remaining product scope and limits
+## Original ingestion scope and limits
 
-The implementation is complete for this ingestion workflow. Conversation APIs, generated chat answers and frontend work have not been added. The historical PITB catalogue has not been fully backfilled, and the remaining queued documents are not all processed yet. Automatic runs continue that queue when the backend is running. Different amendment sources remain preserved; the future query layer must check them before presenting an original requirement as current. Multi-host worker ownership and pixel-perfect OCR have not been claimed.
+At completion of the original ingestion workflow, conversation APIs and generated chat answers had not yet been added; the later chat implementation is recorded below. Frontend work remains outside scope. The historical PITB catalogue has not been fully backfilled, and the remaining queued documents are not all processed yet. Automatic runs continue that queue when the backend is running. Different amendment sources remain preserved; the future query layer must check them before presenting an original requirement as current. Multi-host worker ownership and pixel-perfect OCR have not been claimed.
 
 ## PDF parent matching update
 
@@ -93,3 +93,20 @@ The existing version-5 database was backed up under `.data/validation/before-sch
 Validation: 71 backend tests pass, including migration backfill/replay, distinct evidence, matching across pages of one item, separation of different items, direct SQL edits, requirement reassignment, cascading deletion, rollback, failed-migration preservation and ingestion reprocessing. Both workspaces build and typecheck. The schema PDF now has eight pages, with the derived FTS index before Pinecone; all pages were rendered and visually reviewed.
 
 No paid model, scrape or embedding calls were made. No public keyword-search endpoint or chat flow was added. FTS covers stored item names and quotations; it does not fix Kimi validation failures, interpret numerical thresholds or establish that an illustrative model is mandatory. Consumers must filter ready/current document versions and resolve source citations through the canonical tables.
+
+
+## General streaming chat and permissive mandatory extraction
+
+Implemented in separate commits: `efa6544` retains all returned Kimi records for reconciliation; `6db7a01` adds general conversation/message/citation storage; `0dd63b4` adds contextual retrieval and incremental cited generation. A separate endpoint commit adds HTTP delivery, curl instructions and the updated schema PDF.
+
+Structured extraction remains mandatory. Schema version 7 removes model-field business checks, preserves duplicate/incomplete records and original JSON, and allows unresolved page references to remain null. API failures, incomplete streams, invalid JSON and a missing root items array remain errors. Physical page coordinates and real document ownership remain enforced. Unreviewed model deadline suggestions do not overwrite the source listing deadline. The old strict validation test descriptions above are historical; the current suite tests permissive retention and technical failures.
+
+Schema version 8 adds conversations without tender/document foreign keys. Every chat request requires a previously created conversation ID. The last 20 messages and previous citation identities resolve implicit follow-ups; every question independently selects its tender scope and retrieves current ready passages. Source labels are resolved against SQLite. Complete turns and citations commit together after generation; cancellation and failure do not save partial turns. Local concurrency, backpressure, credential redaction and shutdown cancellation were reviewed.
+
+Live curl verification on an isolated database copy used the configured Kimi and Pinecone services. The first question, “What prior experience is required for ITOPS-18?”, streamed an answer citing physical pages 47 and 48 and the PKR 16 million threshold. A second question, “What about the minimum project value?”, used the same conversation ID without repeating the tender name and retained ITOPS-18 context. Both returned done events. History contained four ordered messages, still present on disk after stopping the temporary server. The citation file endpoint served the original PDF bytes, verified by SHA-256. Logs and the isolated test database remain git-ignored under `.data/validation/`.
+
+The actual database was backed up to `.data/validation/before-chat-schema.sqlite` before migrating to version 8. Counts were preserved: 42 tenders, 48 documents, 340 pages, 1,027 passages, 32 items, 80 child requirements and 32 FTS entries. SQLite integrity, foreign-key consistency, FTS integrity and index/source consistency passed. Live test conversations were kept in the isolated copy rather than the actual database.
+
+Validation: 74 backend tests and 2 Python chunk tests pass; both workspaces build and typecheck. HTTP tests verify incremental delivery before model completion, required thread IDs, follow-up context, page citations, local PDF delivery, failed-turn rollback and disconnect cancellation. The nine-page schema PDF was rendered and visually inspected, with all SQLite entities before Pinecone. See [curl chat usage](chat.md).
+
+The bulk ingestion queue was not rerun. Existing strict extractions refresh on their next processing run. Extraction data is unreviewed, and citation-label membership does not prove every generated assertion. This remains a single-process local backend MVP; chat currently uses semantic passage retrieval rather than SQL/FTS catalogue querying.
