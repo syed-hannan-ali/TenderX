@@ -33,6 +33,11 @@ export function readConfiguration(env: NodeJS.ProcessEnv, root = PROJECT_ROOT) {
     throw new Error('PINECONE_INDEX_NAME must be 1-45 lowercase letters, digits or internal hyphens');
   }
   const sqlitePath = text('SQLITE_PATH', '.data/app.sqlite');
+  const kimiBaseUrl = text('KIMI_BASE_URL', 'https://api.moonshot.ai/v1');
+  try {
+    const url = new URL(kimiBaseUrl);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new Error();
+  } catch { throw new Error('KIMI_BASE_URL must be an HTTPS API base URL without credentials or query parameters'); }
   return {
     api: { port: integer('API_PORT', 3000, 65535), host: text('HOST', '127.0.0.1') },
     sqlitePath: sqlitePath === ':memory:' ? sqlitePath : resolve(root, sqlitePath),
@@ -63,6 +68,11 @@ export function readConfiguration(env: NodeJS.ProcessEnv, root = PROJECT_ROOT) {
       model: 'multilingual-e5-large',
       dimensions: 1024,
       metric: 'cosine' as const,
+    },
+    kimi: {
+      apiKey: text('KIMI_API_KEY', text('MOONSHOT_API_KEY')),
+      baseUrl: kimiBaseUrl.replace(/\/$/, ''),
+      model: text('KIMI_MODEL', 'kimi-k3.1-pro'),
     },
   };
 }
