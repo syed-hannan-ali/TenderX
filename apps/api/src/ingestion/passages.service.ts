@@ -72,9 +72,9 @@ export class PassagesService {
       for (const item of structured.items) {
         const pageId = stableId(document.id, 'page', item.pageNumber);
         const itemId = stableId(document.id, 'item', item.lotNumber ?? '', item.itemNumber ?? item.itemName);
-        db.prepare(`INSERT INTO tender_items(id,tender_id,document_page_id,item_name,manufacturer,processor,quantity,requirement_type)
-          VALUES (?,?,?,?,?,?,?,?)`).run(itemId, document.tender_id,
-            pageId, item.itemName, item.manufacturer, item.processor, item.quantity, item.requirementType);
+        db.prepare(`INSERT INTO tender_items(id,tender_id,document_page_id,item_name,manufacturer,quantity,requirement_type)
+          VALUES (?,?,?,?,?,?,?)`).run(itemId, document.tender_id,
+            pageId, item.itemName, item.manufacturer, item.quantity, item.requirementType);
         for (const requirement of item.requirements) {
           db.prepare(`INSERT INTO tender_item_requirements
             (id,tender_item_id,document_page_id,attribute,operator,value,unit,requirement_type,evidence)

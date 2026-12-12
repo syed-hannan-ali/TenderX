@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 
 const ingestionSchema = `
   CREATE TABLE tenders (
@@ -120,7 +121,7 @@ export function migrateDatabase(connection: DatabaseSync): void {
   connection.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
   try {
     const { user_version: version } = connection.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version > 4) throw new Error('Database schema is newer than this backend supports');
+    if (version > 5) throw new Error('Database schema is newer than this backend supports');
     if (version === 0) {
       connection.exec(ingestionSchema);
       connection.exec('PRAGMA user_version = 1;');
@@ -180,6 +181,41 @@ export function migrateDatabase(connection: DatabaseSync): void {
       BEGIN SELECT RAISE(ABORT,'Page change would invalidate requirement provenance'); END;
       ALTER TABLE tender_documents ADD COLUMN structured_version INTEGER NOT NULL DEFAULT 0 CHECK(structured_version>=0);
       PRAGMA user_version=4;`);
+    }
+    if (version < 5) {
+      const owner = connection.prepare("SELECT pid FROM ingestion_worker_lock WHERE name='ingestion'").get() as { pid: number } | undefined;
+      if (owner) {
+        let running = true;
+        try { process.kill(owner.pid, 0); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') running = false; }
+        if (running) throw new Error('Stop the active ingestion worker before migrating processor requirements');
+      }
+      const normalize = (text: string) => text.normalize('NFKC').replace(/\s+/g, ' ').trim();
+      const items = connection.prepare(`SELECT i.id,i.processor,i.requirement_type,pg.tender_document_id,pg.page_number
+        FROM tender_items i JOIN document_pages pg ON pg.id=i.document_page_id WHERE i.processor IS NOT NULL`)
+        .all() as { id: string; processor: string; requirement_type: string; tender_document_id: string; page_number: number }[];
+      for (const item of items) {
+        const value = normalize(item.processor).toLowerCase();
+        const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u');
+        const existing = connection.prepare("SELECT value FROM tender_item_requirements WHERE tender_item_id=? AND attribute='processor'")
+          .all(item.id) as { value: string | number }[];
+        if (existing.some((row) => typeof row.value === 'string' && pattern.test(normalize(row.value).toLowerCase()))) continue;
+        const pages = connection.prepare(`SELECT id,extracted_text FROM document_pages WHERE tender_document_id=?
+          ORDER BY abs(page_number-?),page_number`).all(item.tender_document_id, item.page_number) as { id: string; extracted_text: string }[];
+        const source = pages.map((page) => ({ id: page.id, text: normalize(page.extracted_text) }))
+          .find((page) => pattern.test(page.text.toLowerCase()));
+        if (!source) throw new Error(`Processor for item ${item.id} has no matching source quotation; migration was rolled back`);
+        const position = pattern.exec(source.text.toLowerCase())!.index;
+        const evidence = source.text.slice(Math.max(0, position - 60), position + value.length + 60).trim();
+        connection.prepare(`INSERT INTO tender_item_requirements
+          (id,tender_item_id,document_page_id,attribute,operator,value,unit,requirement_type,evidence)
+          VALUES (?,?,?,'processor','=',?,NULL,?,?)`)
+          .run(randomUUID(), item.id, source.id, item.processor, item.requirement_type, evidence);
+      }
+      connection.exec(`DROP INDEX tender_items_product;
+        ALTER TABLE tender_items DROP COLUMN processor;
+        CREATE INDEX tender_items_product ON tender_items(manufacturer,item_name,requirement_type);
+        PRAGMA user_version=5;`);
     }
     connection.exec('COMMIT;');
   } catch (error) {

@@ -73,3 +73,13 @@ Live structured validation used physical ITOPS-18 pages 34-35: Kimi returned 6 p
 A full-document non-streaming attempt exceeded the earlier five-minute bound; a subsequent non-streaming retry was stopped when streaming transport was implemented. Requests now stream internally, allow 48,000 output tokens and have a ten-minute bound. A successful stop and terminal stream marker are required before validation/cache writes. The expanded full 90-page extraction was not completed or claimed; a future full refresh still needs its own latency/coverage check. No OCR rerun or Pinecone re-embedding was needed for this update.
 
 Final local checks: 61 backend tests and 2 Python chunk tests pass; both workspaces build and typecheck. The updated seven-page schema PDF was rendered and visually inspected, with every SQLite entity before Pinecone.
+
+## Processor requirement migration
+
+Schema version 5 removes `tender_items.processor` and preserves its contents as source-backed `processor` child requirements. The migration locates exact quotations within the item's PDF, including later pages, retains existing matching requirements, and rejects unsupported values or an active ingestion worker. A boundary check prevents M10 from being treated as M1. The Kimi contract and item inserts no longer include a top-level processor property.
+
+The existing ingestion worker had exited before the live migration. A version-4 database backup was saved under `.data/validation/before-schema-v5.sqlite`, and the migration was first checked against an isolated copy. The live migration preserved all 32 items and all 19 legacy processor values through 19 processor child requirements; 17 rows were added alongside the two existing matching processor requirements. Database integrity and foreign-key checks passed.
+
+Unit labels are now retained without an alias dictionary or conversion layer. The prompt keeps source values and units, and existing evidence validation is preserved. Generic extraction diagnostics, targeted repair and partial-ingestion handling remain proposed work; they were not silently implemented with this schema change.
+
+Validation: 65 backend tests pass; both workspaces build and typecheck. The seven-page schema PDF was regenerated and visually inspected. No paid model, scraper or embedding requests were made. SQLite FTS5 availability was confirmed with an in-memory example only; no full-text search index or retrieval feature was added to the application.

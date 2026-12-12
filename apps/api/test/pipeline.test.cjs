@@ -23,7 +23,7 @@ function fixture(t, index = async () => ({ searchable: true })) {
     KIMI_API_KEY: 'test-kimi', PINECONE_API_KEY: 'test-pinecone', OLOSTEP_API_KEY: 'test-olostep', INGESTION_MAX_DOCUMENTS: '1' }) };
   const pages = [{ pageNumber: 1, text: 'Tender Document No.: 126112026-1\nMacBook Air M1 quantity 10', extractionMethod: 'text', tables: [] }];
   const chunks = [{ pageNumber: 1, chunks: ['MacBook Air M1 quantity 10'] }];
-  const items = [{ itemNumber: '1', itemName: 'MacBook Air', manufacturer: 'Apple', processor: 'M1', quantity: 10,
+  const items = [{ itemNumber: '1', itemName: 'MacBook Air', manufacturer: 'Apple', quantity: 10,
     requirementType: 'required', pageNumber: 1, evidence: pages[0].text, requirements: [] }];
   const passages = new PassagesService(config, { connection: db });
   const dependencies = {

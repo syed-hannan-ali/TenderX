@@ -99,7 +99,7 @@ Schema version 2 adds document retry/check timestamps, attempt counts and an int
 
 ## Per-item requirements
 
-Schema version 4 adds `tender_item_requirements`. Each Kimi item has a required `requirements` array; each specification has `attribute`, `operator`, `value`, `unit`, `requirementType`, `pageNumber` and `evidence`. Different equipment categories can have different attributes. Requirement types are independent of the parent item's classification: an illustrative laptop brand can still have mandatory RAM and warranty specifications. Supplier eligibility remains in page text, not item specifications.
+Schema version 4 adds `tender_item_requirements`. Schema version 5 removes the equipment-specific `processor` column from `tender_items`; processor specifications live only in child requirements, alongside other item attributes. Each Kimi item has a required `requirements` array; each specification has `attribute`, `operator`, `value`, `unit`, `requirementType`, `pageNumber` and `evidence`. Different equipment categories can have different attributes. Requirement types are independent of the parent item's classification: an illustrative laptop brand can still have mandatory RAM and warranty specifications. Supplier eligibility remains in page text, not item specifications.
 
 | Column | Type / constraint |
 | --- | --- |
@@ -109,15 +109,17 @@ Schema version 4 adds `tender_item_requirements`. Each Kimi item has a required 
 | `attribute` | Required English snake_case key; indexed without case sensitivity. |
 | `operator` | `=`, `!=`, `>`, `>=`, `<`, `<=`, or `contains`. |
 | `value` | SQLite STRICT `ANY`, restricted to numbers or nonempty text; numbers retain their numeric type. Ordered comparisons require numbers; `contains` requires text. |
-| `unit` | Nullable source unit; common spelling/case aliases normalize, e.g. gigabytes to GB and year to years. |
+| `unit` | Nullable source unit, preserved as supplied from the quotation; no alias rewriting or value conversion. |
 | `requirement_type` | `required`, `preferred`, or `example`. |
 | `evidence` | Required exact source quotation; validated against the cited page before saving. |
 
-No unit conversion is performed: GB and TB, or years and months, remain distinct. Numeric values are checked against digits or supported English number words in their evidence. Text values must appear in the quote. These checks establish source support but cannot prove that every specification was extracted or interpreted correctly.
+Unit labels are retained without an alias dictionary or conversion layer: GB and TB, or years and months, remain distinct. Numeric values are checked against digits or supported English number words in their evidence. Text values must appear in the quote. These checks establish source support but cannot prove that every specification was extracted or interpreted correctly.
 
 Kimi uses streaming transport for long extractions; partial streams, token-limit finishes and remote errors cannot be saved. The reconstructed JSON is parsed and validated before a single transaction saves pages, passages, items, requirements and deadline history. Duplicate line records combine their specifications. Reprocessing replaces that document's child requirements with stable IDs; invalid provenance rolls back the transaction. Database triggers also protect relationships against later parent/page edits.
 
-The document's `structured_version` is 0 for existing records and becomes 1 after the expanded structure is saved. Old ready documents are reprocessed on their next eligible worker check, even if their PDF checksum is unchanged. A failed refresh preserves existing ready evidence. Specification-filtered catalogue queries must require `structured_version >= 1`; an old ready document may not have child requirements yet. The prompt change uses a new cache key, so old item-only extractions are not silently reused.
+The document's `structured_version` is 0 for existing records and becomes 1 after the expanded structure is saved. Old ready documents are reprocessed on their next eligible worker check, even if their PDF checksum is unchanged. A failed refresh preserves existing ready evidence. Specification-filtered catalogue queries must require `structured_version >= 1`; an old ready document may not have child requirements yet. The prompt change uses a new cache key, so old item-only extractions are not silently reused. The processor-only-in-requirements prompt also has a distinct cache key; top-level processor fields are rejected.
+
+Schema version 5 preserves existing processor values by finding exact supporting quotations among the same PDF's pages, including continuation pages, and inserting missing processor child requirements. Existing matching child specifications are retained. Values without a supporting quotation cause the whole migration to roll back rather than discarding data. The product index is rebuilt without the removed column. Stop active ingestion before this migration; it refuses to change the schema while an existing worker owns it.
 
 ## Pinecone
 

@@ -8,13 +8,26 @@ const { validateStructured, validDeadline, StructuredService } = require('../dis
 const { readKimiResponse } = require('../dist/ingestion/kimi-response');
 
 const pages = [{ pageNumber: 1, text: 'Item 1 | MacBook Air M1 | Qty: 10\nSubmission extended from 2026-12-20 to 2026-12-28.', tables: [], extractionMethod: 'text' }];
-const item = { itemNumber: '1', itemName: 'MacBook Air', manufacturer: 'Apple', processor: 'M1', quantity: 10, requirementType: 'example', pageNumber: 1, evidence: 'Item 1 | MacBook Air M1 | Qty: 10', requirements: [] };
+const item = { itemNumber: '1', itemName: 'MacBook Air', manufacturer: 'Apple', quantity: 10, requirementType: 'example', pageNumber: 1, evidence: 'Item 1 | MacBook Air M1 | Qty: 10', requirements: [] };
 const extraction = { items: [item], extensions: [] };
 
 test('structured validation accepts grounded items and collapses identical repeated lines', () => {
   const result = validateStructured({ items: [item, item], extensions: [] }, pages, 'bidding_document');
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].quantity, 10);
+});
+
+test('processor is accepted only as a child requirement and unit labels are preserved', () => {
+  const requirement = { attribute: 'processor', operator: '=', value: 'M1', unit: null,
+    requirementType: 'example', pageNumber: 1, evidence: item.evidence };
+  const result = validateStructured({ items: [{ ...item, requirements: [requirement] }], extensions: [] }, pages, 'bidding_document');
+  assert.equal(Object.hasOwn(result.items[0], 'processor'), false);
+  assert.equal(result.items[0].requirements[0].value, 'M1');
+  assert.throws(() => validateStructured({ items: [{ ...item, processor: 'M1' }], extensions: [] }, pages, 'bidding_document'), /attributes/);
+  const source = [{ ...pages[0], text: pages[0].text + '\nLength 1.2 metres.' }];
+  const length = { ...requirement, attribute: 'length', value: 1.2, unit: 'metres', evidence: 'Length 1.2 metres.' };
+  assert.equal(validateStructured({ items: [{ ...item, requirements: [length] }], extensions: [] }, source, 'bidding_document').items[0].requirements[0].unit, 'metres');
+  assert.throws(() => validateStructured({ items: [{ ...item, requirements: [{ ...length, value: 120, unit: 'cm' }] }], extensions: [] }, source, 'bidding_document'), /value/);
 });
 
 test('item numbering can restart in separate lots without dropping either requirement', () => {
@@ -77,7 +90,7 @@ test('different equipment specifications retain numeric/text types, individual c
   const ram = { attribute: 'RAM', operator: '>=', value: 16, unit: 'gigabytes', requirementType: 'required',
     pageNumber: 2, evidence: 'Minimum 16 GB RAM' };
   const warranty = { ...ram, attribute: 'warranty', value: 3, unit: 'year', requirementType: 'preferred', evidence: 'Minimum three years warranty' };
-  const printer = { ...item, itemNumber: '2', itemName: 'Laser printer', manufacturer: null, processor: null, quantity: 5,
+  const printer = { ...item, itemNumber: '2', itemName: 'Laser printer', manufacturer: null, quantity: 5,
     pageNumber: 2, evidence: 'Laser printer quantity 5', requirements: [
       { ...ram, attribute: 'print speed', value: 30, unit: 'ppm', evidence: 'Print speed at least 30 ppm' },
       { ...ram, attribute: 'duplex_printing', operator: '=', value: 'supported', unit: null, evidence: 'Automatic duplex printing supported' },
@@ -85,8 +98,8 @@ test('different equipment specifications retain numeric/text types, individual c
   const result = validateStructured({ items: [{ ...item, requirements: [ram, warranty] }, printer], extensions: [] }, source, 'bidding_document');
   assert.equal(result.items[0].requirementType, 'example');
   assert.equal(result.items[0].requirements[0].requirementType, 'required');
-  assert.equal(result.items[0].requirements[0].unit, 'GB');
-  assert.equal(result.items[0].requirements[1].unit, 'years');
+  assert.equal(result.items[0].requirements[0].unit, 'gigabytes');
+  assert.equal(result.items[0].requirements[1].unit, 'year');
   assert.equal(result.items[1].requirements[0].attribute, 'print_speed');
   assert.equal(result.items[1].requirements[1].value, 'supported');
   assert.equal(result.items[0].requirements[0].pageNumber, 2);
