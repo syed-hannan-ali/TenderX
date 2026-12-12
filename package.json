@@ -10,7 +10,10 @@
     "dev:web": "npm run dev -w @tender/web",
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
-    "start": "npm run start -w @tender/api"
+    "start": "npm run start -w @tender/api",
+    "db:migrate": "npm run db:migrate -w @tender/api",
+    "setup:pinecone": "npm run setup:pinecone -w @tender/api",
+    "test:api": "npm run test -w @tender/api"
   },
   "devDependencies": {
     "concurrently": "^9.2.1",

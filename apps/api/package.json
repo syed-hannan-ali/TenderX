@@ -6,7 +6,10 @@
     "dev": "nest start --watch",
     "build": "nest build",
     "typecheck": "tsc --noEmit",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "db:migrate": "npm run build && node dist/database-init.js",
+    "setup:pinecone": "npm run build && node dist/setup-pinecone.js",
+    "test": "npm run build && node --test test/*.test.cjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.0",

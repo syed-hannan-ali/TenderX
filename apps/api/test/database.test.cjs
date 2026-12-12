@@ -1,0 +1,93 @@
+const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { test } = require('node:test');
+const { migrateDatabase } = require('../dist/database/migrations');
+const { DatabaseService } = require('../dist/database.service');
+const { readConfiguration } = require('../dist/config.service');
+
+function fixture(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  migrateDatabase(db);
+  for (const id of ['a', 'b']) {
+    db.prepare('INSERT INTO tenders(id,title,issuing_authority,source_url) VALUES (?,?,?,?)')
+      .run(id, `Tender ${id}`, 'PITB', `https://pitb.gov.pk/${id}`);
+    db.prepare('INSERT INTO tender_documents(id,tender_id,title,document_type,resource_url) VALUES (?,?,?,?,?)')
+      .run(`doc-${id}`, id, 'Bidding document', 'bidding_document', `https://pitb.gov.pk/${id}.pdf`);
+    db.prepare('INSERT INTO document_pages VALUES (?,?,?,?,?)')
+      .run(`page-${id}`, `doc-${id}`, 47, 'Comparable-project requirements', 'text');
+  }
+  return db;
+}
+
+test('migrations are repeatable and persisted data survives database reopening', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'tenderx-db-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = { values: readConfiguration({ SQLITE_PATH: join(root, 'nested/app.sqlite') }) };
+  let service = new DatabaseService(config);
+  service.connection.prepare('INSERT INTO tenders(id,title,issuing_authority,source_url) VALUES (?,?,?,?)')
+    .run('persisted', 'Persisted tender', 'PITB', 'https://pitb.gov.pk/tendernotices');
+  service.onModuleDestroy();
+  service = new DatabaseService(config);
+  try {
+    assert.equal(service.connection.prepare('SELECT count(*) AS count FROM tenders').get().count, 1);
+    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(service.connection.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+    assert.equal(service.connection.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table'").get().count, 6);
+    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM pragma_table_info('passages') WHERE name='embedding'").get().count, 0);
+  } finally { service.onModuleDestroy(); }
+});
+
+test('document versions can share a resource URL while source records remain protected', (t) => {
+  const db = fixture(t);
+  db.exec("INSERT INTO tender_documents(id,tender_id,title,document_type,resource_url) SELECT 'doc-a-v2',tender_id,title,document_type,resource_url FROM tender_documents WHERE id='doc-a'");
+  assert.equal(db.prepare('SELECT count(*) AS count FROM tender_documents WHERE tender_id=?').get('a').count, 2);
+  assert.throws(() => db.prepare('DELETE FROM tenders WHERE id=?').run('a'), /FOREIGN KEY/);
+  assert.throws(() => db.prepare('DELETE FROM tender_documents WHERE id=?').run('doc-a'), /FOREIGN KEY/);
+});
+
+test('page and passage coordinates are unique and valid; foreign keys and enum values are enforced', (t) => {
+  const db = fixture(t);
+  assert.throws(() => db.exec("INSERT INTO document_pages VALUES ('duplicate','doc-a',47,'','text')"), /UNIQUE/);
+  assert.throws(() => db.exec("INSERT INTO document_pages VALUES ('zero','doc-a',0,'','text')"), /CHECK/);
+  assert.throws(() => db.exec("INSERT INTO document_pages VALUES ('missing','unknown',1,'','text')"), /FOREIGN KEY/);
+  assert.throws(() => db.exec("UPDATE document_pages SET extraction_method='unknown' WHERE id='page-a'"), /CHECK/);
+  assert.throws(() => db.exec("UPDATE tender_documents SET ingestion_status='complete' WHERE id='doc-a'"), /CHECK/);
+  assert.throws(() => db.exec("UPDATE tender_documents SET document_type='unknown' WHERE id='doc-a'"), /CHECK/);
+  db.exec("INSERT INTO passages VALUES ('chunk','page-a',0,'Comparable projects',NULL)");
+  assert.throws(() => db.exec("INSERT INTO passages VALUES ('duplicate-chunk','page-a',0,'Duplicate',NULL)"), /UNIQUE/);
+  assert.throws(() => db.exec("INSERT INTO passages VALUES ('negative','page-a',-1,'Invalid',NULL)"), /CHECK/);
+});
+
+test('extensions and items cannot cite another tender; parent changes cannot invalidate provenance', (t) => {
+  const db = fixture(t);
+  assert.throws(() => db.exec("INSERT INTO tender_extensions(id,tender_id,tender_document_id,new_deadline) VALUES ('ext','a','doc-b','2026-12-30')"), /FOREIGN KEY/);
+  db.exec("INSERT INTO tender_extensions(id,tender_id,tender_document_id,new_deadline) VALUES ('ext','a','doc-a','2026-12-30')");
+  const insertItem = db.prepare('INSERT INTO tender_items VALUES (?,?,?,?,?,?,?,?)');
+  assert.throws(() => insertItem.run('wrong', 'a', 'page-b', 'MacBook Air', 'Apple', 'M1', 10, 'required'), /same tender/);
+  insertItem.run('item', 'a', 'page-a', 'MacBook Air', 'Apple', 'M1', 10, 'required');
+  assert.throws(() => db.exec("UPDATE tender_items SET document_page_id='page-b' WHERE id='item'"), /same tender/);
+  assert.throws(() => db.exec("UPDATE document_pages SET tender_document_id='doc-b' WHERE id='page-a'"), /provenance/);
+  assert.throws(() => db.exec("UPDATE tender_documents SET tender_id='b' WHERE id='doc-a'"), /provenance|FOREIGN KEY/);
+  assert.throws(() => db.exec("UPDATE tender_items SET quantity=0 WHERE id='item'"), /CHECK/);
+  assert.throws(() => db.exec("UPDATE tender_items SET requirement_type='mandatory' WHERE id='item'"), /CHECK/);
+  db.exec("UPDATE tender_items SET quantity=NULL WHERE id='item'");
+  assert.equal(db.prepare("SELECT count(*) AS count FROM tender_items WHERE manufacturer='apple' AND processor='m1'").get().count, 1);
+});
+
+test('a failed migration rolls back its partial work without deleting pre-existing records', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec("CREATE TABLE tender_extensions(id TEXT); INSERT INTO tender_extensions VALUES ('keep-me');");
+  assert.throws(() => migrateDatabase(db), /already exists/);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 0);
+  assert.equal(db.prepare('SELECT id FROM tender_extensions').get().id, 'keep-me');
+  assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name='tenders'").get().count, 0);
+  db.exec('PRAGMA user_version=2');
+  assert.throws(() => migrateDatabase(db), /newer/);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+});
