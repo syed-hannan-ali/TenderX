@@ -52,7 +52,7 @@ export function matchDocument(db: DatabaseSync, document: DocumentRecord, pages:
       if (document.document_type === 'bidding_document') {
         db.prepare(`UPDATE tenders SET title=?,reference_number=?,source_url=?,start_date=?,
           submission_deadline=COALESCE((SELECT new_deadline FROM tender_extensions WHERE tender_id=?
-            AND announced_at IS NOT NULL ORDER BY announced_at DESC,new_deadline DESC LIMIT 1),?),
+            AND announced_at IS NOT NULL AND reconciliation_status='reconciled' ORDER BY announced_at DESC,new_deadline DESC LIMIT 1),?),
           updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND start_date IS NULL`)
           .run(source.title, source.reference_number, source.source_url, document.published_at,
             targetId, source.submission_deadline, targetId);

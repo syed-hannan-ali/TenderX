@@ -68,35 +68,34 @@ export class PassagesService {
         }
         db.prepare('DELETE FROM passages WHERE document_page_id=? AND chunk_index>=?').run(id, chunks[index].chunks.length);
       }
-      db.prepare('DELETE FROM tender_items WHERE document_page_id IN (SELECT id FROM document_pages WHERE tender_document_id=?)').run(document.id);
-      for (const item of structured.items) {
-        const pageId = stableId(document.id, 'page', item.pageNumber);
-        const itemId = stableId(document.id, 'item', item.lotNumber ?? '', item.itemNumber ?? item.itemName);
-        db.prepare(`INSERT INTO tender_items(id,tender_id,document_page_id,item_name,manufacturer,quantity,requirement_type)
-          VALUES (?,?,?,?,?,?,?)`).run(itemId, document.tender_id,
-            pageId, item.itemName, item.manufacturer, item.quantity, item.requirementType);
-        for (const requirement of item.requirements) {
+      db.prepare('DELETE FROM tender_items WHERE tender_document_id=?').run(document.id);
+      const pageId = (number: unknown) => pages.some((page) => page.pageNumber === number)
+        ? stableId(document.id, 'page', number as number) : null;
+      for (const [index, item] of structured.items.entries()) {
+        const itemId = stableId(document.id, 'item-entry', index);
+        db.prepare(`INSERT INTO tender_items(id,tender_id,tender_document_id,document_page_id,item_name,manufacturer,quantity,requirement_type,source_page_number,raw_extraction)
+          VALUES (?,?,?,?,?,?,?,?,?,?)`).run(itemId, document.tender_id, document.id, pageId(item.pageNumber),
+            item.itemName, item.manufacturer, item.quantity, item.requirementType, item.pageNumber,
+            JSON.stringify(item.rawExtraction === undefined ? item : item.rawExtraction));
+        for (const [requirementIndex, requirement] of item.requirements.entries()) {
           db.prepare(`INSERT INTO tender_item_requirements
-            (id,tender_item_id,document_page_id,attribute,operator,value,unit,requirement_type,evidence)
-            VALUES (?,?,?,?,?,?,?,?,?)`).run(stableId(itemId, 'requirement', requirement.attribute, requirement.operator, JSON.stringify(requirement.value),
-              requirement.unit ?? '', requirement.requirementType, requirement.pageNumber, requirement.evidence), itemId,
-              stableId(document.id, 'page', requirement.pageNumber), requirement.attribute, requirement.operator,
-              requirement.value, requirement.unit, requirement.requirementType, requirement.evidence);
+            (id,tender_item_id,document_page_id,attribute,operator,value,unit,requirement_type,evidence,source_page_number,raw_extraction)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(stableId(itemId, 'requirement-entry', requirementIndex), itemId,
+              pageId(requirement.pageNumber), requirement.attribute, requirement.operator, requirement.value,
+              requirement.unit, requirement.requirementType, requirement.evidence, requirement.pageNumber,
+              JSON.stringify(requirement.rawExtraction === undefined ? requirement : requirement.rawExtraction));
         }
       }
-      for (const extension of structured.extensions) {
-        db.prepare(`INSERT INTO tender_extensions(id,tender_id,tender_document_id,previous_deadline,new_deadline,announced_at)
-          VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET previous_deadline=excluded.previous_deadline,
-          new_deadline=excluded.new_deadline,announced_at=excluded.announced_at`)
-          .run(stableId(document.id, 'extension', extension.newDeadline), document.tender_id, document.id,
-            extension.previousDeadline, extension.newDeadline, document.published_at);
+      db.prepare('DELETE FROM tender_extensions WHERE tender_document_id=?').run(document.id);
+      for (const [index, extension] of structured.extensions.entries()) {
+        db.prepare(`INSERT INTO tender_extensions(id,tender_id,tender_document_id,previous_deadline,new_deadline,announced_at,raw_extraction)
+          VALUES (?,?,?,?,?,?,?)`).run(stableId(document.id, 'extension-entry', index), document.tender_id, document.id,
+            extension.previousDeadline, extension.newDeadline, document.published_at,
+            JSON.stringify(extension.rawExtraction === undefined ? extension : extension.rawExtraction));
       }
-      // Only the newest dated announcement may replace the current deadline; replays of older notices cannot rewind it.
-      const latest = db.prepare(`SELECT new_deadline FROM tender_extensions WHERE tender_id=? AND announced_at IS NOT NULL
-        ORDER BY announced_at DESC, new_deadline DESC LIMIT 1`).get(document.tender_id) as { new_deadline: string } | undefined;
-      if (latest) db.prepare(`UPDATE tenders SET submission_deadline=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`)
-        .run(latest.new_deadline, document.tender_id);
-      db.prepare('UPDATE tender_documents SET structured_version=1 WHERE id=?').run(document.id);
+      // Unreviewed model deadline changes are retained without overwriting the source listing's current deadline.
+      db.prepare('UPDATE tender_documents SET structured_version=2,structured_extraction=? WHERE id=?')
+        .run(structured.rawResponse ?? JSON.stringify(structured), document.id);
       db.exec('COMMIT;');
       return db.prepare(`SELECT p.id,p.text FROM passages p JOIN document_pages pg ON pg.id=p.document_page_id
         WHERE pg.tender_document_id=? ORDER BY pg.page_number,p.chunk_index`).all(document.id) as { id: string; text: string }[];

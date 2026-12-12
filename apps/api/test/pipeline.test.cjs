@@ -11,6 +11,7 @@ const { PassagesService } = require('../dist/ingestion/passages.service');
 const { IngestionService } = require('../dist/ingestion/ingestion.service');
 const { acquireWorkerLock } = require('../dist/ingestion/worker-lock');
 const { IngestionWorker } = require('../dist/ingestion/ingestion-worker.service');
+const { parseStructured } = require('../dist/ingestion/structured.service');
 
 function fixture(t, index = async () => ({ searchable: true })) {
   const root = mkdtempSync(join(tmpdir(), 'tenderx-pipeline-'));
@@ -106,16 +107,15 @@ test('dead worker ownership is reclaimed transactionally and an old release cann
 
 test('passage persistence rolls back invalid item provenance and deadline replays do not rewind newer extensions', (t) => {
   const f = fixture(t);
-  assert.throws(() => f.passages.persist(f.document(), f.pages, f.chunks,
-    { items: [{ ...f.items[0], pageNumber: 99 }], extensions: [] }), /same tender/);
-  assert.equal(f.db.prepare('SELECT count(*) AS n FROM document_pages').get().n, 0);
+  f.passages.persist(f.document(), f.pages, f.chunks, { items: [{ ...f.items[0], pageNumber: 99 }], extensions: [] });
+  assert.equal(f.db.prepare('SELECT document_page_id FROM tender_items').get().document_page_id, null);
   const newer = { ...f.document(), published_at: '2026-12-10' };
   const extension = { previousDeadline: '2026-12-20', newDeadline: '2026-12-30' };
   f.passages.persist(newer, f.pages, f.chunks, { items: f.items, extensions: [extension] });
   f.db.exec("INSERT INTO tender_documents(id,tender_id,title,document_type,resource_url,published_at) VALUES ('old','t','Old','amendment','https://pitb.gov.pk/system/files/old.pdf','2026-12-01')");
   f.passages.persist(f.db.prepare("SELECT * FROM tender_documents WHERE id='old'").get(), f.pages, f.chunks,
     { items: [], extensions: [{ previousDeadline: null, newDeadline: '2026-12-25' }] });
-  assert.equal(f.db.prepare("SELECT submission_deadline FROM tenders WHERE id='t'").get().submission_deadline, '2026-12-30');
+  assert.equal(f.db.prepare("SELECT submission_deadline FROM tenders WHERE id='t'").get().submission_deadline, null);
 });
 
 test('scheduler runs at startup, waits for completion before scheduling again, and stops cleanly', async (t) => {
@@ -178,12 +178,12 @@ test('item requirements persist across pages with stable IDs, typed SQL filters 
   assert.equal(before.length, 2);
   assert.equal(typeof before[0].value, 'number');
   assert.equal(f.db.prepare("SELECT count(*) AS n FROM tender_item_requirements WHERE attribute='RAM' AND value>=16 AND unit='gb'").get().n, 1);
-  assert.equal(f.document().structured_version, 1);
+  assert.equal(f.document().structured_version, 2);
   f.passages.persist(f.document(), pages, chunks, structured);
   assert.deepEqual(f.db.prepare('SELECT * FROM tender_item_requirements ORDER BY id').all(), before);
   assert.deepEqual(f.db.prepare('SELECT * FROM item_search').all(), searchBefore);
   assert.throws(() => f.passages.persist(f.document(), pages, chunks,
-    { items: [{ ...f.items[0], requirements: [{ ...ram, pageNumber: 99 }] }], extensions: [] }), /item document/);
+    { items: [{ ...f.items[0], requirements: [{ ...ram, value: {} }] }], extensions: [] }));
   assert.deepEqual(f.db.prepare('SELECT * FROM tender_item_requirements ORDER BY id').all(), before);
   assert.deepEqual(f.db.prepare('SELECT * FROM item_search').all(), searchBefore);
   f.passages.persist(f.document(), pages, chunks, { items: [{ ...f.items[0], requirements: [ram] }], extensions: [] });
@@ -206,4 +206,33 @@ test('old ready documents receive requirements on reprocessing and failures pres
   assert.equal(failure.failed.length, 1);
   assert.equal(f.document().ingestion_status, 'ready');
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM tender_item_requirements').get().n, 1);
+});
+
+test('every returned extraction entry persists for reconciliation without fabricated page links', (t) => {
+  const f = fixture(t);
+  const raw = { items: [
+    { ...f.items[0], quantity: -5, pageNumber: 999, requirements: [{attribute:'RAM',operator:'between',value:[16,32],pageNumber:'unknown',evidence:'Different wording',requirementType:'mandatory'}] },
+    { ...f.items[0], quantity: 'ten' }, null,
+  ], extensions:[{newDeadline:'next Friday',previousDeadline:'yesterday'}] };
+  const parsed = parseStructured(JSON.stringify(raw));
+  f.passages.persist(f.document(), f.pages, f.chunks, parsed);
+  const items = f.db.prepare('SELECT * FROM tender_items ORDER BY rowid').all();
+  assert.equal(items.length,3);
+  assert.equal(items[0].quantity,-5);
+  assert.equal(items[0].document_page_id,null);
+  assert.equal(items[0].source_page_number,999);
+  assert.equal(items[1].quantity,'ten');
+  assert.equal(items[2].item_name,null);
+  assert.equal(items[2].raw_extraction,'null');
+  assert.equal(items.every(item=>item.reconciliation_status==='unreviewed'),true);
+  const requirement = f.db.prepare('SELECT * FROM tender_item_requirements').get();
+  assert.equal(requirement.value,'[16,32]');
+  assert.equal(requirement.operator,'between');
+  assert.equal(requirement.document_page_id,null);
+  assert.deepEqual(JSON.parse(requirement.raw_extraction),raw.items[0].requirements[0]);
+  assert.deepEqual(JSON.parse(f.document().structured_extraction),raw);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM item_search').get().n,3);
+  f.passages.persist(f.document(), f.pages, f.chunks, parsed);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM tender_items').get().n,3);
+  assert.equal(f.db.prepare('PRAGMA foreign_key_check').all().length,0);
 });

@@ -45,7 +45,7 @@ test('originals found after amendments complete the provisional tender and prese
   const f = fixture(t);
   const amendment = f.match(f.add('amendment', 'amendment'), '126112026-1C');
   f.db.prepare('INSERT INTO document_pages VALUES (?,?,?,?,?)').run('evidence', amendment.id, 1, 'Existing amendment evidence', 'text');
-  f.db.prepare('INSERT INTO tender_extensions(id,tender_id,tender_document_id,new_deadline,announced_at) VALUES (?,?,?,?,?)')
+  f.db.prepare("INSERT INTO tender_extensions(id,tender_id,tender_document_id,new_deadline,announced_at,reconciliation_status) VALUES (?,?,?,?,?,'reconciled')")
     .run('extension', amendment.tender_id, amendment.id, '2026-12-18', '2026-12-09');
   const original = f.match(f.add('original', 'bidding_document', 'Original procurement title'), '126112026-1');
   assert.equal(original.tender_id, amendment.tender_id);

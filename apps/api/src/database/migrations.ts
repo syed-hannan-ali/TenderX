@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { extractionSchema } from './extraction-schema';
 
 const ingestionSchema = `
   CREATE TABLE tenders (
@@ -117,11 +118,49 @@ const ingestionSchema = `
   END;
 `;
 
+const itemSearchSchema = `CREATE VIEW item_search_source AS
+        SELECT i.rowid AS item_rowid,i.id AS item_id,i.item_name,
+          COALESCE((SELECT group_concat(evidence,char(10)) FROM
+            (SELECT DISTINCT evidence FROM tender_item_requirements WHERE tender_item_id=i.id ORDER BY evidence)), '') AS evidence_text
+        FROM tender_items i;
+        CREATE VIRTUAL TABLE item_search USING fts5(item_id UNINDEXED,item_name,evidence_text,tokenize='unicode61');
+        INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+          SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source;
+        CREATE TRIGGER item_search_item_insert AFTER INSERT ON tender_items BEGIN
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=NEW.id;
+        END;
+        CREATE TRIGGER item_search_item_update AFTER UPDATE ON tender_items BEGIN
+          DELETE FROM item_search WHERE rowid=OLD.rowid;
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=NEW.id;
+        END;
+        CREATE TRIGGER item_search_item_delete AFTER DELETE ON tender_items BEGIN
+          DELETE FROM item_search WHERE rowid=OLD.rowid;
+        END;
+        -- shortcut: rebuild one item per requirement write; batch if large specification sets make this costly.
+        CREATE TRIGGER item_search_requirement_insert AFTER INSERT ON tender_item_requirements BEGIN
+          DELETE FROM item_search WHERE rowid=(SELECT rowid FROM tender_items WHERE id=NEW.tender_item_id);
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=NEW.tender_item_id;
+        END;
+        CREATE TRIGGER item_search_requirement_update AFTER UPDATE OF tender_item_id,evidence ON tender_item_requirements BEGIN
+          DELETE FROM item_search WHERE rowid IN (SELECT rowid FROM tender_items WHERE id IN (OLD.tender_item_id,NEW.tender_item_id));
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id IN (OLD.tender_item_id,NEW.tender_item_id);
+        END;
+        CREATE TRIGGER item_search_requirement_delete AFTER DELETE ON tender_item_requirements BEGIN
+          DELETE FROM item_search WHERE rowid=(SELECT rowid FROM tender_items WHERE id=OLD.tender_item_id);
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=OLD.tender_item_id;
+        END;
+`;
+
 export function migrateDatabase(connection: DatabaseSync): void {
-  connection.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
+  connection.exec('PRAGMA foreign_keys = OFF; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
   try {
     const { user_version: version } = connection.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version > 6) throw new Error('Database schema is newer than this backend supports');
+    if (version > 7) throw new Error('Database schema is newer than this backend supports');
     if (version === 0) {
       connection.exec(ingestionSchema);
       connection.exec('PRAGMA user_version = 1;');
@@ -218,47 +257,44 @@ export function migrateDatabase(connection: DatabaseSync): void {
         PRAGMA user_version=5;`);
     }
     if (version < 6) {
-      connection.exec(`CREATE VIEW item_search_source AS
-        SELECT i.rowid AS item_rowid,i.id AS item_id,i.item_name,
-          COALESCE((SELECT group_concat(evidence,char(10)) FROM
-            (SELECT DISTINCT evidence FROM tender_item_requirements WHERE tender_item_id=i.id ORDER BY evidence)), '') AS evidence_text
-        FROM tender_items i;
-        CREATE VIRTUAL TABLE item_search USING fts5(item_id UNINDEXED,item_name,evidence_text,tokenize='unicode61');
-        INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
-          SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source;
-        CREATE TRIGGER item_search_item_insert AFTER INSERT ON tender_items BEGIN
-          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
-            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=NEW.id;
-        END;
-        CREATE TRIGGER item_search_item_update AFTER UPDATE ON tender_items BEGIN
-          DELETE FROM item_search WHERE rowid=OLD.rowid;
-          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
-            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=NEW.id;
-        END;
-        CREATE TRIGGER item_search_item_delete AFTER DELETE ON tender_items BEGIN
-          DELETE FROM item_search WHERE rowid=OLD.rowid;
-        END;
-        -- shortcut: rebuild one item per requirement write; batch if large specification sets make this costly.
-        CREATE TRIGGER item_search_requirement_insert AFTER INSERT ON tender_item_requirements BEGIN
-          DELETE FROM item_search WHERE rowid=(SELECT rowid FROM tender_items WHERE id=NEW.tender_item_id);
-          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
-            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=NEW.tender_item_id;
-        END;
-        CREATE TRIGGER item_search_requirement_update AFTER UPDATE OF tender_item_id,evidence ON tender_item_requirements BEGIN
-          DELETE FROM item_search WHERE rowid IN (SELECT rowid FROM tender_items WHERE id IN (OLD.tender_item_id,NEW.tender_item_id));
-          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
-            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id IN (OLD.tender_item_id,NEW.tender_item_id);
-        END;
-        CREATE TRIGGER item_search_requirement_delete AFTER DELETE ON tender_item_requirements BEGIN
-          DELETE FROM item_search WHERE rowid=(SELECT rowid FROM tender_items WHERE id=OLD.tender_item_id);
-          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
-            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=OLD.tender_item_id;
-        END;
-        PRAGMA user_version=6;`);
+      connection.exec(itemSearchSchema + 'PRAGMA user_version=6;');
     }
+    if (version < 7) {
+      const owner = connection.prepare("SELECT pid FROM ingestion_worker_lock WHERE name='ingestion'").get() as { pid: number } | undefined;
+      if (owner) {
+        let active = true;
+        try { process.kill(owner.pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') active = false; }
+        if (active) throw new Error('Stop the active ingestion worker before migrating unreviewed extraction records');
+      }
+      connection.exec(`CREATE TEMP TABLE saved_items AS SELECT i.*,pg.tender_document_id AS source_document,pg.page_number AS source_page
+        FROM tender_items i JOIN document_pages pg ON pg.id=i.document_page_id;
+        CREATE TEMP TABLE saved_requirements AS SELECT r.*,pg.page_number AS source_page FROM tender_item_requirements r
+          JOIN document_pages pg ON pg.id=r.document_page_id;
+        CREATE TEMP TABLE saved_extensions AS SELECT * FROM tender_extensions;`);
+      const triggers = connection.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('tender_items','tender_item_requirements','document_pages','tender_documents')").all() as { name: string }[];
+      for (const trigger of triggers) connection.exec(`DROP TRIGGER "${trigger.name.replace(/"/g, '""')}"`);
+      connection.exec(`DROP VIEW item_search_source; DROP TABLE item_search;
+        DROP TABLE tender_item_requirements; DROP TABLE tender_items; DROP TABLE tender_extensions;`);
+      connection.exec(extractionSchema);
+      connection.exec(`INSERT INTO tender_items(id,tender_id,tender_document_id,document_page_id,item_name,manufacturer,quantity,requirement_type,source_page_number,raw_extraction)
+        SELECT id,tender_id,source_document,document_page_id,item_name,manufacturer,quantity,requirement_type,source_page,
+          json_object('itemName',item_name,'manufacturer',manufacturer,'quantity',quantity,'requirementType',requirement_type,'pageNumber',source_page)
+        FROM saved_items;
+        INSERT INTO tender_item_requirements(id,tender_item_id,document_page_id,attribute,operator,value,unit,requirement_type,evidence,source_page_number,raw_extraction)
+        SELECT id,tender_item_id,document_page_id,attribute,operator,value,unit,requirement_type,evidence,source_page,
+          json_object('attribute',attribute,'operator',operator,'value',value,'unit',unit,'requirementType',requirement_type,'pageNumber',source_page,'evidence',evidence)
+        FROM saved_requirements;
+        INSERT INTO tender_extensions(id,tender_id,tender_document_id,previous_deadline,new_deadline,announced_at,created_at,raw_extraction)
+        SELECT id,tender_id,tender_document_id,previous_deadline,new_deadline,announced_at,created_at,
+          json_object('previousDeadline',previous_deadline,'newDeadline',new_deadline) FROM saved_extensions;
+        DROP TABLE saved_items; DROP TABLE saved_requirements; DROP TABLE saved_extensions;
+        ALTER TABLE tender_documents ADD COLUMN structured_extraction TEXT CHECK(structured_extraction IS NULL OR json_valid(structured_extraction));`);
+      connection.exec(itemSearchSchema + 'PRAGMA user_version=7;');
+    }
+    if (connection.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Migration would violate source relationships');
     connection.exec('COMMIT;');
   } catch (error) {
     connection.exec('ROLLBACK;');
     throw error;
-  }
+  } finally { connection.exec('PRAGMA foreign_keys = ON;'); }
 }

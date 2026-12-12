@@ -1,30 +1,30 @@
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 const { migrateDatabase } = require('../dist/database/migrations');
 
-function fixture(t) {
+function fixture(t, legacy = false) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
-  migrateDatabase(db);
+  if (legacy) db.exec(readFileSync(join(__dirname,'fixtures/schema-v6.sql'),'utf8')); else migrateDatabase(db);
   db.exec("INSERT INTO tenders(id,title,issuing_authority,source_url,start_date) VALUES ('t','Hardware','PITB','https://pitb.gov.pk/tendernotices','2026-12-01')");
   db.exec("INSERT INTO tender_documents(id,tender_id,title,document_type,resource_url) VALUES ('d','t','Hardware','bidding_document','https://pitb.gov.pk/hardware.pdf')");
   for (const page of [1, 2]) db.prepare('INSERT INTO document_pages VALUES (?,?,?,?,?)').run(`page-${page}`, 'd', page, 'Source text', 'text');
-  const item = (id, name) => db.prepare('INSERT INTO tender_items VALUES (?,?,?,?,?,?,?)').run(id, 't', 'page-1', name, null, 1, 'required');
-  const requirement = (id, itemId, evidence, page = 1) => db.prepare('INSERT INTO tender_item_requirements VALUES (?,?,?,?,?,?,?,?,?)')
+  const item = (id, name) => legacy ? db.prepare('INSERT INTO tender_items VALUES (?,?,?,?,?,?,?)').run(id,'t','page-1',name,null,1,'required') : db.prepare('INSERT INTO tender_items(id,tender_id,tender_document_id,document_page_id,item_name,manufacturer,quantity,requirement_type) VALUES (?,?,?,?,?,?,?,?)').run(id,'t','d','page-1',name,null,1,'required');
+  const requirement = (id, itemId, evidence, page = 1) => db.prepare('INSERT INTO tender_item_requirements(id,tender_item_id,document_page_id,attribute,operator,value,unit,requirement_type,evidence) VALUES (?,?,?,?,?,?,?,?,?)')
     .run(id, itemId, `page-${page}`, 'feature', '=', evidence, null, 'required', evidence);
   const search = (query) => db.prepare('SELECT item_id FROM item_search WHERE item_search MATCH ? ORDER BY item_id').all(query).map(row => row.item_id);
   return { db, item, requirement, search };
 }
 
 test('version 5 backfill indexes existing items and distinct quotations without changing canonical records', (t) => {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  db.exec(`CREATE TABLE tender_items(id TEXT PRIMARY KEY,item_name TEXT NOT NULL);
-    CREATE TABLE tender_item_requirements(id TEXT PRIMARY KEY,tender_item_id TEXT REFERENCES tender_items(id),evidence TEXT);
-    INSERT INTO tender_items VALUES ('a','MacBook Air'),('b','Printer');
-    INSERT INTO tender_item_requirements VALUES ('first','a','Processor M1 or equivalent'),('duplicate','a','Processor M1 or equivalent');
-    PRAGMA user_version=5;`);
+  const { db, item, requirement } = fixture(t,true);
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'item_search_%'").all()) db.exec(`DROP TRIGGER ${name}`);
+  db.exec('DROP TABLE item_search; DROP VIEW item_search_source; PRAGMA user_version=5;');
+  item('a','MacBook Air'); item('b','Printer');
+  requirement('first','a','Processor M1 or equivalent'); requirement('duplicate','a','Processor M1 or equivalent');
   migrateDatabase(db);
   assert.equal(db.prepare('SELECT count(*) AS n FROM item_search').get().n, 2);
   assert.equal(db.prepare("SELECT evidence_text FROM item_search WHERE item_id='a'").get().evidence_text, 'Processor M1 or equivalent');

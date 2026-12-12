@@ -97,29 +97,19 @@ Constraints enforce allowed document/ingestion/extraction/requirement types, pos
 
 Schema version 2 adds document retry/check timestamps, attempt counts and an internal worker-ownership table. Schema version 3 stores `document_number` (the full PDF number) and `procurement_number` (its normalized parent stem) on `tender_documents`. Matching runs before Kimi extraction and indexing. It only reparents documents without stored pages; corrections involving existing evidence fail for explicit review/reindexing. Old ready documents without numbers are checked on their next processing run; a failed recheck preserves their ready state. Indexes cover publication dates, tender/document relationships, ingestion state, source pages and product filters. Unique page/chunk constraints provide their own lookup indexes.
 
-## Per-item requirements
+## Unreviewed structured extraction
 
-Schema version 4 adds `tender_item_requirements`. Schema version 5 removes the equipment-specific `processor` column from `tender_items`; processor specifications live only in child requirements, alongside other item attributes. Each Kimi item has a required `requirements` array; each specification has `attribute`, `operator`, `value`, `unit`, `requirementType`, `pageNumber` and `evidence`. Different equipment categories can have different attributes. Requirement types are independent of the parent item's classification: an illustrative laptop brand can still have mandatory RAM and warranty specifications. Supplier eligibility remains in page text, not item specifications.
+Schema version 7 keeps structured extraction mandatory while removing business validation of Kimi output. Evidence mismatches, value/quantity disagreements, duplicate item numbers, missing fields and model classifications do not reject a PDF. API errors, incomplete streams, JSON syntax and the required `items` array remain technical boundaries.
 
-| Column | Type / constraint |
-| --- | --- |
-| `id` | Deterministic UUID; primary key. |
-| `tender_item_id` | Required FK to `tender_items`; dependent requirements are replaced when an item is re-extracted. |
-| `document_page_id` | Required FK to the supporting page; must belong to the same PDF as the item, including when its specifications span pages. |
-| `attribute` | Required English snake_case key; indexed without case sensitivity. |
-| `operator` | `=`, `!=`, `>`, `>=`, `<`, `<=`, or `contains`. |
-| `value` | SQLite STRICT `ANY`, restricted to numbers or nonempty text; numbers retain their numeric type. Ordered comparisons require numbers; `contains` requires text. |
-| `unit` | Nullable source unit, preserved as supplied from the quotation; no alias rewriting or value conversion. |
-| `requirement_type` | `required`, `preferred`, or `example`. |
-| `evidence` | Required exact source quotation; validated against the cited page before saving. |
+Every item/requirement gets an ID based on its document and array position, so duplicate or conflicting entries are preserved. Each row has `raw_extraction` JSON and `reconciliation_status` (`unreviewed` by default). `tender_documents.structured_extraction` retains the complete JSON reply; `.data/structured/*.raw.txt` retains complete replies before parsing. Successful parsed replies are cached without keys.
 
-Unit labels are retained without an alias dictionary or conversion layer: GB and TB, or years and months, remain distinct. Numeric values are checked against digits or supported English number words in their evidence. Text values must appear in the quote. These checks establish source support but cannot prove that every specification was extracted or interpreted correctly.
+Items now have an explicit `tender_document_id` owner. `document_page_id` can be null if the model's page cannot be resolved; `source_page_number` retains the model's original value. Names, attributes, operators, units, evidence and classifications are nullable; quantities and values use SQLite ANY. Non-scalar model values are represented as JSON text in the scalar column and preserved with their original JSON type in `raw_extraction`. Source unit labels are retained without aliases or conversions. Processor details remain child requirements.
 
-Kimi uses streaming transport for long extractions; partial streams, token-limit finishes and remote errors cannot be saved. The reconstructed JSON is parsed and validated before a single transaction saves pages, passages, items, requirements and deadline history. Duplicate line records combine their specifications. Reprocessing replaces that document's child requirements with stable IDs; invalid provenance rolls back the transaction. Database triggers also protect relationships against later parent/page edits.
+Actual source-page links still enforce document ownership. A missing page is not replaced with a fabricated citation. Source PDFs/pages/passages retain their own integrity checks. Unreviewed extension suggestions are stored but do not replace the source listing's current deadline until reconciliation.
 
-The document's `structured_version` is 0 for existing records and becomes 1 after the expanded structure is saved. Old ready documents are reprocessed on their next eligible worker check, even if their PDF checksum is unchanged. A failed refresh preserves existing ready evidence. Specification-filtered catalogue queries must require `structured_version >= 1`; an old ready document may not have child requirements yet. The prompt change uses a new cache key, so old item-only extractions are not silently reused. The processor-only-in-requirements prompt also has a distinct cache key; top-level processor fields are rejected.
+The migration preserves existing rows, quotations, IDs and FTS content, then rebuilds the affected tables. It requires the ingestion worker to be stopped and checks foreign keys before committing. A version-6 schema fixture tests old database upgrades. Reprocessing replaces the selected document's extracted rows while retaining every entry in the new response; `structured_version=2` identifies this extraction format. Existing older ready evidence remains usable if a refresh fails.
 
-Schema version 5 preserves existing processor values by finding exact supporting quotations among the same PDF's pages, including continuation pages, and inserting missing processor child requirements. Existing matching child specifications are retained. Values without a supporting quotation cause the whole migration to roll back rather than discarding data. The product index is rebuilt without the removed column. Stop active ingestion before this migration; it refuses to change the schema while an existing worker owns it.
+Search filters over unreviewed values are provisional; numerical/string types and raw data can disagree. Chat grounding uses actual PDF passages rather than treating model-extracted fields as verified facts.
 
 ## Full-text item search
 
