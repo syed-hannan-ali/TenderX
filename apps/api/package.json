@@ -12,6 +12,7 @@
     "discover:pitb": "npm run build && node dist/discover-pitb.js",
     "ingest:once": "npm run build && node dist/ingest-once.js",
     "verify:itops18": "npm run build && node dist/verify-itops18.js",
+    "query": "npm run build && node dist/query.js",
     "test": "npm run build && node --test test/*.test.cjs"
   },
   "dependencies": {
