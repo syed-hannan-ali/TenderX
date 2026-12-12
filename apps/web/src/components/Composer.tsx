@@ -41,6 +41,8 @@ export function Composer({ onSend, onStop, isLoading }: Props) {
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={onKeyDown}
           rows={1}
+          maxLength={8000}
+          aria-label="Message TenderX"
           placeholder="Ask about your tenders…"
           className="max-h-40 flex-1 resize-none bg-transparent px-2 py-1.5 text-[var(--text)] outline-none placeholder:text-[var(--text-muted)]"
         />

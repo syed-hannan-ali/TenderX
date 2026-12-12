@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
 import type { Message } from "../types";
+import { citationLinks } from "../lib/citations";
 
 function TypingDots() {
   return (
@@ -47,7 +48,7 @@ function ChatMessageBase({ message }: { message: Message }) {
   }
 
   return (
-    <div className="group flex flex-col gap-1">
+    <article aria-label="Assistant response" aria-busy={message.pending} className="group flex flex-col gap-1">
       <div
         className={`prose-answer max-w-none ${
           message.error ? "text-[var(--danger)]" : ""
@@ -57,17 +58,31 @@ function ChatMessageBase({ message }: { message: Message }) {
         {message.pending && !message.content ? (
           <TypingDots />
         ) : (
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+          <ReactMarkdown remarkPlugins={[remarkGfm, [citationLinks, message.citations ?? []]]}
+            components={{ a: ({ children, href, title }) => <a href={href} title={title} target="_blank" rel="noreferrer">{children}</a> }}>
             {message.content}
           </ReactMarkdown>
         )}
       </div>
+      {message.pending && message.content && <span aria-hidden="true" className="animate-pulse text-[var(--accent)]">▍</span>}
+      {message.error && <p role="alert" className="text-sm text-[var(--danger)]">{message.error}</p>}
+      {!!message.citations?.length && (
+        <nav aria-label="Answer sources" className="my-2 flex flex-wrap gap-2">
+          {message.citations.map(source => (
+            <a key={source.number} href={source.url} target="_blank" rel="noreferrer"
+              title={`${source.title}\n${source.text}`}
+              className="rounded-md border border-[var(--border)] bg-[var(--accent-weak)] px-2 py-1 text-xs text-[var(--accent-ink)] hover:underline">
+              [{source.number}] {source.referenceNumber ?? source.title} · Page {source.pageNumber}
+            </a>
+          ))}
+        </nav>
+      )}
       {!message.pending && !message.error && message.content && (
         <div className="-ml-2">
           <CopyButton text={message.content} />
         </div>
       )}
-    </div>
+    </article>
   );
 }
 

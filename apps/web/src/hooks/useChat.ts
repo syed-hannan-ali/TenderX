@@ -1,76 +1,58 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Message } from "../types";
-import { sendPrompt } from "../lib/api";
-
-const uid = () =>
-  (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).toString();
+import { createConversation, sendPrompt } from "../lib/api";
 
 export function useChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  // shortcut: keep the active thread in this mounted tab; add history restoration when saved-chat UI is needed.
+  const conversationRef = useRef<string | null>(null);
 
-  const send = useCallback(
-    async (text: string) => {
-      const prompt = text.trim();
-      if (!prompt || isLoading) return;
-
-      const userMsg: Message = { id: uid(), role: "user", content: prompt };
-      const assistantId = uid();
-      setMessages((prev) => [
-        ...prev,
-        userMsg,
-        { id: assistantId, role: "assistant", content: "", pending: true },
-      ]);
-      setIsLoading(true);
-
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      try {
-        const answer = await sendPrompt(prompt, controller.signal);
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId
-              ? { ...m, content: answer, pending: false }
-              : m
-          )
-        );
-      } catch (err) {
-        if (controller.signal.aborted) {
-          // User cancelled: drop the empty pending bubble.
-          setMessages((prev) => prev.filter((m) => m.id !== assistantId));
-        } else {
-          const msg =
-            err instanceof Error ? err.message : "Something went wrong.";
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantId
-                ? {
-                    ...m,
-                    content: `Couldn't get a response: ${msg}`,
-                    pending: false,
-                    error: true,
-                  }
-                : m
-            )
-          );
-        }
-      } finally {
-        setIsLoading(false);
-        abortRef.current = null;
-      }
-    },
-    [isLoading]
-  );
-
-  const stop = useCallback(() => {
+  useEffect(() => () => {
     abortRef.current?.abort();
+    abortRef.current = null;
   }, []);
 
+  const send = useCallback(async (text: string) => {
+    const message = text.trim();
+    if (!message || abortRef.current) return;
+    const assistantId = crypto.randomUUID();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const current = () => abortRef.current === controller;
+    const update = (change: (message: Message) => Message) => {
+      if (current()) setMessages(previous => previous.map(row => row.id === assistantId ? change(row) : row));
+    };
+    setMessages(previous => [...previous, { id: crypto.randomUUID(), role: "user", content: message },
+      { id: assistantId, role: "assistant", content: "", pending: true, citations: [] }]);
+    setIsLoading(true);
+    try {
+      if (!conversationRef.current) {
+        const id = await createConversation(controller.signal);
+        if (!current()) return;
+        conversationRef.current = id;
+      }
+      await sendPrompt(conversationRef.current, message, event => {
+        if (event.event === "delta") update(row => ({ ...row, content: row.content + event.data.text }));
+        if (event.event === "citation") update(row => ({ ...row, citations: [...(row.citations ?? []), event.data] }));
+        if (event.event === "done") update(row => ({ ...row, pending: false }));
+      }, controller.signal);
+    } catch (error) {
+      update(row => ({ ...row, pending: false, error: controller.signal.aborted ? "Stopped. Partial output may be incomplete."
+        : error instanceof Error ? error.message : "Could not complete the response" }));
+    } finally {
+      if (current()) { abortRef.current = null; setIsLoading(false); }
+    }
+  }, []);
+
+  const stop = useCallback(() => { abortRef.current?.abort(); }, []);
   const reset = useCallback(() => {
     abortRef.current?.abort();
+    abortRef.current = null;
+    conversationRef.current = null;
     setMessages([]);
+    setIsLoading(false);
   }, []);
 
   return { messages, isLoading, send, stop, reset };

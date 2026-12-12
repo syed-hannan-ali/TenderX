@@ -2,7 +2,7 @@
 
 ## Current scope
 
-The automatic ingestion pipeline is implemented: Olostep discovery, local PDF downloads and version checks, Docling/OCR extraction, Kimi structured extraction, page-scoped passages, Pinecone indexing and the scheduled worker. See [ingestion setup and operations](ingestion.md). General streaming chat with persistent threads and PDF citations is also implemented; see [curl chat usage](chat.md). Frontend work remains outside this scope.
+The automatic ingestion pipeline is implemented: Olostep discovery, local PDF downloads and version checks, Docling/OCR extraction, Kimi structured extraction, page-scoped passages, Pinecone indexing and the scheduled worker. See [ingestion setup and operations](ingestion.md). General streaming chat with persistent threads and PDF citations is also implemented; see [curl chat usage](chat.md). The frontend chat interface is integrated; see [web setup and usage](../apps/web/README.md).
 
 The approved full entity design is in [the schema reference](tenderx-schema.pdf). Conversations, messages and citations are implemented as general threads without tender/PDF binding.
 

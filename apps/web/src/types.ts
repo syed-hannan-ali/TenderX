@@ -1,11 +1,21 @@
 export type Role = "user" | "assistant";
 
+export interface Citation {
+  number: number;
+  pageId: string;
+  pageNumber: number;
+  documentId: string;
+  title: string;
+  referenceNumber: string | null;
+  text: string;
+  url: string;
+}
+
 export interface Message {
   id: string;
   role: Role;
   content: string;
-  /** true while the assistant reply is still being fetched */
   pending?: boolean;
-  /** set when this assistant turn failed */
-  error?: boolean;
+  error?: string;
+  citations?: Citation[];
 }
