@@ -19,6 +19,8 @@ Run `npm run typecheck` to check both workspaces. Use `npm run build` followed b
 
 See [backend documentation](docs/backend.md) for environment settings, database migrations, Pinecone setup, and the current implementation scope.
 
+For a fresh clone on another computer, follow [populate TenderX with fresh tender data](docs/friend-ingestion-setup.md) to ingest a small batch and test chat citations.
+
 ```sh
 npm run db:migrate
 npm run setup:pinecone
