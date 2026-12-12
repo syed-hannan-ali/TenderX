@@ -22,5 +22,6 @@ See [backend documentation](docs/backend.md) for environment settings, database 
 ```sh
 npm run db:migrate
 npm run setup:pinecone
+npm run discover:pitb
 npm run test:api
 ```

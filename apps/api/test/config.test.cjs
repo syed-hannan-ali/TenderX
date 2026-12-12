@@ -30,7 +30,7 @@ test('configuration permits local development without keys and preserves the mem
 test('invalid ports, schedules, URLs, booleans and index names fail without leaking values', () => {
   for (const env of [
     { API_PORT: '70000' }, { API_PORT: '3.5' }, { INGESTION_INTERVAL_MINUTES: '-1' },
-    { INGESTION_INTERVAL_MINUTES: 'NaN' }, { OCR_ENABLED: 'yes' },
+    { INGESTION_INTERVAL_MINUTES: 'NaN' }, { PITB_DISCOVERY_MAX_PAGES: '0' }, { OCR_ENABLED: 'yes' },
     { PITB_SOURCE_URLS: 'file:///tmp/tenders' }, { PITB_SOURCE_URLS: 'https://pitb.gov.pk/tendernotices,' },
     { PITB_SOURCE_URLS: 'https://private:secret@pitb.gov.pk/tendernotices' },
     { PINECONE_INDEX_NAME: 'Invalid_Index' },

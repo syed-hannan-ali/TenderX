@@ -2,7 +2,7 @@
 
 ## Current scope
 
-Ingestion preparation steps 1-3 are implemented: backend configuration, the six ingestion tables, local storage setup, and Pinecone index provisioning. No scraping, document extraction, scheduled worker, embedding generation, chat endpoints, or frontend changes are included yet.
+Ingestion steps 1-4 are implemented: backend configuration, the six ingestion tables, local storage setup, Pinecone index provisioning, and PITB notice discovery through Olostep. Document downloads, extraction, the scheduled worker, embedding generation, chat endpoints, and frontend changes remain outside the current implementation.
 
 The approved full entity design is in [the schema reference](tenderx-schema.pdf). Conversations, messages and citations will be added when chat is implemented.
 
@@ -33,6 +33,7 @@ npm run dev:api
 | `API_PORT` | `3000` | Backend HTTP port. |
 | `HOST` | `127.0.0.1` | Backend bind address. |
 | `PITB_SOURCE_URLS` | `https://pitb.gov.pk/tendernotices` | Comma-separated HTTPS listing URLs. |
+| `PITB_DISCOVERY_MAX_PAGES` | `5` | Maximum listing pages fetched per configured source in one discovery run; integer from 1 to 1000. |
 | `INGESTION_INTERVAL_MINUTES` | `60` | Future worker interval; integer from 1 to 10080. No timer runs yet. |
 | `DOCLING_COMMAND` | `docling` | Executable to evaluate and integrate in extraction step 6. |
 | `OCR_ENABLED` | `true` | Extraction configuration; accepts `true` or `false`. |
@@ -45,6 +46,32 @@ Relative database and storage paths resolve from the repository root. `.data/` i
 Missing API keys do not prevent local API/database startup. Pinecone setup fails immediately if its key is missing. Invalid URLs, port numbers, intervals, OCR flags and index names fail configuration validation without echoing their values.
 
 Docling is a candidate configured with OCR enabled; its installation, model downloads and evaluation are intentionally deferred to extraction step 6. This setup does not claim that extraction is ready.
+
+## PITB discovery
+
+```sh
+npm run discover:pitb
+```
+
+This backend command invokes the same `DiscoveryService` that the later scheduled worker will call. It does not expose a user-facing scraping endpoint and does not run automatically on API startup yet.
+
+Discovery requests HTML from Olostep with `remove_css_selectors: none` and `transformer: none`. Olostep's default cleanup removes navigation, including the next-page links. The parser reads PITB's tender table directly using parse5 and preserves title, reference, source URL, document URL, release date and closing date without an additional LLM extraction step.
+
+The command follows same-origin listing pagination up to the configured page budget. Its JSON summary includes pages scanned, notices found, tenders/documents created, existing documents skipped, provisional tender IDs and `remainingPages`. A non-empty `remainingPages` means older listing pages remain unscanned; this is not a complete historical import. Each scraped page uses Olostep credits.
+
+To continue an older portion of the catalogue, use a reported continuation URL as a configured source, for example:
+
+```sh
+PITB_SOURCE_URLS='https://pitb.gov.pk/tendernotices?page=5' npm run discover:pitb
+```
+
+Original notices are associated using issuing authority, normalized reference/title, and publication date. Reused reference numbers in later procurement cycles create separate tenders. Amendments are associated with the latest matching original published on or before the amendment. Ambiguous matches fail the registration transaction. An amendment without a matching original gets a provisional tender with an unknown start date, which is filled when the original is subsequently discovered.
+
+Documents are registered as `pending`. Repeating a notice with the same document URL and publication date preserves its existing ID, download path and ingestion state. A later notice using the same URL can create a separate document record; content-checksum version detection belongs to download step 5.
+
+Listing dates are saved as calendar dates, without inferring an exact submission time from the CMS datetime attribute. Amendment closing dates do not overwrite a tender's deadline during discovery; validating deadline changes and writing extension history belongs to structured extraction step 7.
+
+All fetched pages must parse successfully before registration starts. Registration is transactional. Failed requests, blocked or truncated responses, unexpected table layouts, invalid dates, unsafe document links and pagination cycles fail explicitly without persisting a partial batch. Discovery currently accepts PDF links from the source's `/system/files` area. Unsupported attachment formats fail visibly for review.
 
 ## Database
 
@@ -85,6 +112,6 @@ npm run typecheck
 npm run build
 ```
 
-The backend tests use temporary/in-memory databases and mocked Pinecone HTTP responses. They cover migration repeatability, reopening persisted data, transactional rollback, source provenance, validation and idempotent index setup. They do not scrape PITB, run OCR or generate embeddings.
+The backend tests use temporary/in-memory databases, a captured public PITB listing fixture, and mocked Olostep/Pinecone HTTP responses. They cover migrations, source provenance, configuration, index setup, listing parsing, pagination, amendment matching, repeat discovery and failure rollback. They do not make live scrape requests, run OCR or generate embeddings.
 
-Next implementation step: discover PITB tenders and amendments through Olostep.
+Next implementation step: document downloading, file checksums and content-version deduplication.
