@@ -29,11 +29,6 @@ function text(node: Node): string {
 const clean = (value: string) => value.replace(/\s+/g, ' ').trim();
 const amendmentPrefix = /^(?:(?:corrigendum|addendum|amendment|extension(?:\s+notice)?)(?:\s*[-–—:]?\s*(?:no\.?\s*)?\d+)?(?:\s+(?:to|for|of))?\s*[-–—:]?\s*)+/i;
 
-export function canonicalTitle(title: string): string {
-  return title.normalize('NFKC').replace(amendmentPrefix, '').toLowerCase()
-    .replace(/[\p{P}\p{S}\s]+/gu, ' ').trim();
-}
-
 function date(cell: Element): string | null {
   const value = attribute(elements(cell, 'time')[0] ?? cell, 'datetime') ?? clean(text(cell));
   if (!value) return null;

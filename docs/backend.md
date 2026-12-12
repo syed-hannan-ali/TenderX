@@ -67,7 +67,7 @@ To continue an older portion of the catalogue, use a reported continuation URL a
 PITB_SOURCE_URLS='https://pitb.gov.pk/tendernotices?page=5' npm run discover:pitb
 ```
 
-Original notices are associated using issuing authority, normalized reference/title, and publication date. Reused reference numbers in later procurement cycles create separate tenders. Amendments are associated with the latest matching original published on or before the amendment. Ambiguous matches fail the registration transaction. An amendment without a matching original gets a provisional tender with an unknown start date, which is filled when the original is subsequently discovered.
+Discovery registers each new notice independently because the listing has no PDF Tender Document No. It does not join notices by title or by reusable references such as EGOV-26. After PDF extraction, ingestion reads the labelled Tender Document No. from the first three physical pages and matches within the issuing authority. For the observed numeric convention, `126112026-1C` and `126112026-1C-2` belong to `126112026-1`; other suffixes are not guessed. An amendment without a matching original remains provisional. An original processed later completes the same provisional tender without moving its existing amendment evidence. Missing/conflicting numbers and multiple matching tender groups fail for operator review.
 
 Documents are registered as `pending`. Repeating a notice with the same document URL and publication date preserves its existing ID, download path and ingestion state. A later notice using the same URL can create a separate document record; the downloader detects changed content using checksums and preserves previous versions.
 
@@ -94,7 +94,7 @@ SQLite foreign keys and strict column types are enabled. The file database uses 
 
 Constraints enforce allowed document/ingestion/extraction/requirement types, positive page positions and quantities, non-negative chunk positions, and unique page/chunk coordinates. Foreign keys and provenance triggers prevent extensions or item records from citing another tender's documents, including after parent records are reassigned. Referenced source records cannot be deleted.
 
-Schema version 2 adds document retry/check timestamps, attempt counts and an internal worker-ownership table. Indexes cover publication dates, tender/document relationships, ingestion state, source pages and product filters. Unique page/chunk constraints provide their own lookup indexes.
+Schema version 2 adds document retry/check timestamps, attempt counts and an internal worker-ownership table. Schema version 3 stores `document_number` (the full PDF number) and `procurement_number` (its normalized parent stem) on `tender_documents`. Matching runs before Kimi extraction and indexing. It only reparents documents without stored pages; corrections involving existing evidence fail for explicit review/reindexing. Old ready documents without numbers are checked on their next processing run; a failed recheck preserves their ready state. Indexes cover publication dates, tender/document relationships, ingestion state, source pages and product filters. Unique page/chunk constraints provide their own lookup indexes.
 
 ## Pinecone
 

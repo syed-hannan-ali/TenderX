@@ -10,6 +10,7 @@ import { StructuredService } from './structured.service';
 import { PassagesService } from './passages.service';
 import { PineconeService } from './pinecone.service';
 import { acquireWorkerLock } from './worker-lock';
+import { matchDocument } from './document-matching';
 
 @Injectable()
 export class IngestionService {
@@ -48,11 +49,13 @@ export class IngestionService {
       if (documentId && !documents.length) throw new Error('Document not found');
       for (let document of documents) {
         if (signal?.aborted) break;
+        let preserveReady = false;
         try {
           db.prepare('UPDATE tender_documents SET ingestion_attempts=ingestion_attempts+1 WHERE id=?').run(document.id);
           const downloaded = await this.downloads.download(document, undefined, signal);
           document = downloaded.document;
-          if (!downloaded.changed && document.ingestion_status === 'ready') {
+          preserveReady = !downloaded.changed && document.ingestion_status === 'ready';
+          if (!downloaded.changed && document.ingestion_status === 'ready' && document.procurement_number) {
             db.prepare('UPDATE tender_documents SET last_checked_at=?,next_retry_at=NULL,ingestion_error=NULL,ingestion_attempts=0 WHERE id=?')
               .run(new Date().toISOString(), document.id);
             summary.unchanged++;
@@ -61,6 +64,7 @@ export class IngestionService {
           db.prepare("UPDATE tender_documents SET ingestion_status='processing',ingestion_error=NULL WHERE id=?").run(document.id);
           const pages = await this.extraction.extract(document, signal);
           signal?.throwIfAborted();
+          document = matchDocument(db, document, pages);
           const structured = await this.structured.extract(document, pages, undefined, signal);
           signal?.throwIfAborted();
           const chunks = await this.passages.chunk(pages, signal);
@@ -73,14 +77,15 @@ export class IngestionService {
           this.logger.log(`Document ${document.id} ready: ${pages.length} pages, ${passages.length} passages, ${structured.items.length} items`);
         } catch (error) {
           if (signal?.aborted) {
-            db.prepare("UPDATE tender_documents SET ingestion_status=CASE WHEN ingestion_status='ready' THEN 'ready' ELSE 'pending' END,next_retry_at=NULL WHERE id=?").run(document.id);
+            db.prepare("UPDATE tender_documents SET ingestion_status=CASE WHEN ingestion_status='ready' OR ? THEN 'ready' ELSE 'pending' END,next_retry_at=NULL WHERE id=?")
+              .run(Number(preserveReady), document.id);
             break;
           }
           const message = this.safeError(error);
           // Recheck failures must not invalidate a previously indexed, immutable version.
-          db.prepare(`UPDATE tender_documents SET ingestion_status=CASE WHEN ingestion_status='ready' THEN 'ready' ELSE 'failed' END,
+          db.prepare(`UPDATE tender_documents SET ingestion_status=CASE WHEN ingestion_status='ready' OR ? THEN 'ready' ELSE 'failed' END,
             ingestion_error=?,last_checked_at=?,next_retry_at=? WHERE id=?`)
-            .run(message, new Date().toISOString(), new Date(Date.now() + settings.ingestion.retryMinutes * 60_000).toISOString(), document.id);
+            .run(Number(preserveReady), message, new Date().toISOString(), new Date(Date.now() + settings.ingestion.retryMinutes * 60_000).toISOString(), document.id);
           summary.failed.push({ documentId: document.id, error: message });
           this.logger.warn(`Document ${document.id}: ${message}`);
         }

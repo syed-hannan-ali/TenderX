@@ -52,8 +52,12 @@ npm run build
 npm run verify:itops18
 ```
 
-Current automated suite: 48 backend tests and 2 Python chunk tests. See [ingestion operations](ingestion.md) for setup, limits, cache locations, cancellation, retries and troubleshooting.
+The initial automated suite contained 48 backend tests and 2 Python chunk tests; later changes add regression coverage below. See [ingestion operations](ingestion.md) for setup, limits, cache locations, cancellation, retries and troubleshooting.
 
 ## Remaining product scope and limits
 
 The implementation is complete for this ingestion workflow. Conversation APIs, generated chat answers and frontend work have not been added. The historical PITB catalogue has not been fully backfilled, and the remaining queued documents are not all processed yet. Automatic runs continue that queue when the backend is running. Different amendment sources remain preserved; the future query layer must check them before presenting an original requirement as current. Multi-host worker ownership and pixel-perfect OCR have not been claimed.
+
+## PDF parent matching update
+
+Parent matching now uses the PDF Tender Document No. instead of listing reference/title/date heuristics. Regression tests cover the confirmed EGOV-26 original/corrigendum number pattern, changed titles, reused references, original/amendment processing order, issuer isolation, unsupported suffixes, missing/conflicting numbers, ambiguous groups and safe handling of existing evidence. Discovery replay and pipeline checks remain covered. The parser was also checked against the cached ITOPS-18 extraction. No new paid source, Kimi or Pinecone requests were made for this update.

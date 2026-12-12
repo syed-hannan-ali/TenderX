@@ -36,10 +36,10 @@ The worker runs only while the backend process is running. It does not create an
 
 ## Pipeline
 
-1. **Discover:** Olostep reads configured PITB listing pages, preserving pagination. Tender notices, originals, amendments and extension notices are associated using reference, title and issue date.
+1. **Discover:** Olostep reads configured PITB listing pages, preserving pagination. Each new notice is registered independently; title/reference matching does not establish a parent.
 2. **Download:** recheck current document URLs, follow only configured HTTPS source origins, enforce size/time limits, and require PDF content. Download failures are isolated to that document.
 3. **Version:** SHA-256 identifies content. Identical content reuses the saved file; changed content creates another document record and preserves the old file and evidence. File writes are atomic. A corrupt or missing local file is repaired from the source.
-4. **Extract:** Docling recognizes layout/tables. Native PDF text is retained separately because table recognition can omit cells. Image-heavy pages also receive full-page RapidOCR with spatial line grouping. Physical page positions remain 1-based.
+4. **Extract:** Docling recognizes layout/tables. Native PDF text is retained separately because table recognition can omit cells. Image-heavy pages also receive full-page RapidOCR with spatial line grouping. Physical page positions remain 1-based. Before structured extraction, the labelled PDF Tender Document No. is read from the first three pages and used to join documents within the issuing authority. Observed numeric C/C-2 corrigendum suffixes map to the original number; other suffixes are not inferred. Missing/conflicting numbers fail for review. Previously stored evidence is never silently moved to another tender.
 5. **Structure:** Kimi extracts items and explicit submission extensions. Every record must quote an existing page. Invalid types, quantities, missing declared numbered quantities, conflicting duplicates, unsupported quotations, invalid dates and invented extension dates fail the document. Unknown attributes remain null. Original tender dates come from the listing; extension changes come from verified notice content.
 6. **Chunk:** the `multilingual-e5-large` tokenizer creates page-scoped passages with a 440-token target and 50-token overlap. It preserves original substrings, disables tokenizer truncation, and verifies the model input limit. Pages and chunks receive deterministic UUIDs.
 7. **Persist:** pages, items, passages and extension history are written transactionally. Replaying an older extension cannot rewind a newer announced deadline. Repeated processing reuses IDs.
@@ -62,7 +62,9 @@ Retrieval selects ready document versions and resolves returned IDs against SQLi
 
 Schema version 2 adds operational fields `last_checked_at`, `next_retry_at`, `ingestion_attempts` on `tender_documents`, plus `ingestion_worker_lock`. The lock uses a SQLite transaction and local PID ownership. It prevents API processes and operator commands from processing the same database concurrently, and recovers ownership after a process dies. This is a single-host design; use distributed coordination before deploying workers across machines. The schema PDF remains the conceptual entity reference; these runtime fields are documented here.
 
-Downloads are checked even for ready versions, so replacement PDFs at the same source URL can be discovered. A failed remote recheck preserves the previous ready version. If a changed version fails processing, the older ready version remains usable while the new version is retried. History is retained; query code must inspect amendments before treating an original item requirement as current.
+Downloads are checked even for ready versions, so replacement PDFs at the same source URL can be discovered. A failed remote recheck preserves the previous ready version. If a changed version fails processing, the older ready version remains usable while the new version is retried. Schema version 3 adds full `document_number` and normalized `procurement_number` fields. Parent matching happens before Kimi/indexing; downloaded files retain their existing relative path even if their document is subsequently assigned to another tender.
+
+History is retained; query code must inspect amendments before treating an original item requirement as current.
 
 ## Limits and retries
 
@@ -82,7 +84,7 @@ Transient network failures, HTTP 429 and 5xx responses receive up to three reque
 
 A failed discovery scan is reported but already queued documents can still run. A normal shutdown cancels downloads, OCR and structured extraction where possible, leaves interrupted work pending, and releases ownership. A hard crash is recovered on the next worker run. Tokenizer or Pinecone calls already in flight may finish before shutdown completes.
 
-The configured listing budget is a scan window, not a full historical import. Discovery reports `remainingPages`; configure a continuation source or increase the page budget to backfill older notices. Tenders with amendments but no matched original remain provisional until the original is discovered.
+The configured listing budget is a scan window, not a full historical import. Discovery reports `remainingPages`; configure a continuation source or increase the page budget to backfill older notices. Tenders with amendments but no matched original remain provisional until the original PDF is processed. The listing alone cannot complete this relationship.
 
 OCR can misread numeric cells, and normalized extraction is not a substitute for checking the cited PDF. Annex A's top-five brand names were recovered in the evaluation; some OCR market-share digits remain imperfect. Validation fails explicitly where a supported extraction cannot be established. Very large structured inputs (over 600,000 characters after preparation) require splitting/review rather than silent truncation.
 

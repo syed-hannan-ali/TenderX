@@ -21,7 +21,7 @@ function fixture(t, index = async () => ({ searchable: true })) {
   db.exec("INSERT INTO tender_documents(id,tender_id,title,document_type,resource_url) VALUES ('d','t','Doc','bidding_document','https://pitb.gov.pk/system/files/doc.pdf')");
   const config = { values: readConfiguration({ SQLITE_PATH: join(root, 'app.sqlite'), DOCUMENT_STORAGE_PATH: join(root, 'documents'),
     KIMI_API_KEY: 'test-kimi', PINECONE_API_KEY: 'test-pinecone', OLOSTEP_API_KEY: 'test-olostep', INGESTION_MAX_DOCUMENTS: '1' }) };
-  const pages = [{ pageNumber: 1, text: 'MacBook Air M1 quantity 10', extractionMethod: 'text', tables: [] }];
+  const pages = [{ pageNumber: 1, text: 'Tender Document No.: 126112026-1\nMacBook Air M1 quantity 10', extractionMethod: 'text', tables: [] }];
   const chunks = [{ pageNumber: 1, chunks: ['MacBook Air M1 quantity 10'] }];
   const items = [{ itemNumber: '1', itemName: 'MacBook Air', manufacturer: 'Apple', processor: 'M1', quantity: 10,
     requirementType: 'required', pageNumber: 1, evidence: pages[0].text }];

@@ -16,6 +16,8 @@ export interface DocumentRecord {
   local_file_path: string | null;
   sha256: string | null;
   ingestion_status: string;
+  document_number: string | null;
+  procurement_number: string | null;
 }
 
 export function storedFile(root: string, relativePath: string): string {

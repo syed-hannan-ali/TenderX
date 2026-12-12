@@ -34,7 +34,7 @@ test('migrations are repeatable and persisted data survives database reopening',
   service = new DatabaseService(config);
   try {
     assert.equal(service.connection.prepare('SELECT count(*) AS count FROM tenders').get().count, 1);
-    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 3);
     assert.equal(service.connection.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
     assert.equal(service.connection.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
     assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table'").get().count, 7);
@@ -48,6 +48,19 @@ test('document versions can share a resource URL while source records remain pro
   assert.equal(db.prepare('SELECT count(*) AS count FROM tender_documents WHERE tender_id=?').get('a').count, 2);
   assert.throws(() => db.prepare('DELETE FROM tenders WHERE id=?').run('a'), /FOREIGN KEY/);
   assert.throws(() => db.prepare('DELETE FROM tender_documents WHERE id=?').run('doc-a'), /FOREIGN KEY/);
+});
+
+test('version 2 upgrades preserve document identity, existing pages and readiness', (t) => {
+  const db = fixture(t);
+  db.exec(`DROP INDEX tender_documents_procurement;
+    ALTER TABLE tender_documents DROP COLUMN document_number;
+    ALTER TABLE tender_documents DROP COLUMN procurement_number;
+    UPDATE tender_documents SET ingestion_status='ready' WHERE id='doc-a';
+    PRAGMA user_version=2;`);
+  migrateDatabase(db);
+  assert.equal(db.prepare("SELECT ingestion_status,document_number FROM tender_documents WHERE id='doc-a'").get().ingestion_status, 'ready');
+  assert.equal(db.prepare("SELECT document_number FROM tender_documents WHERE id='doc-a'").get().document_number, null);
+  assert.equal(db.prepare("SELECT tender_document_id FROM document_pages WHERE id='page-a'").get().tender_document_id, 'doc-a');
 });
 
 test('page and passage coordinates are unique and valid; foreign keys and enum values are enforced', (t) => {
@@ -87,7 +100,7 @@ test('a failed migration rolls back its partial work without deleting pre-existi
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 0);
   assert.equal(db.prepare('SELECT id FROM tender_extensions').get().id, 'keep-me');
   assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name='tenders'").get().count, 0);
-  db.exec('PRAGMA user_version=3');
+  db.exec('PRAGMA user_version=4');
   assert.throws(() => migrateDatabase(db), /newer/);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
 });

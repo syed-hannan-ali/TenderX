@@ -3,14 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { ConfigService } from '../config.service';
 import { DatabaseService } from '../database.service';
 import { OlostepService } from './olostep.service';
-import { canonicalTitle, parsePitbListing, type TenderNotice } from './pitb-parser';
-
-interface TenderRecord {
-  id: string;
-  title: string;
-  start_date: string | null;
-  first_notice_date: string | null;
-}
+import { parsePitbListing, type TenderNotice } from './pitb-parser';
 
 @Injectable()
 export class DiscoveryService {
@@ -56,44 +49,15 @@ export class DiscoveryService {
         `).get(notice.resourceUrl, notice.publishedAt);
         if (existing) { stats.documentsExisting++; continue; }
 
-        const candidates = (connection.prepare(`
-          SELECT id, title, start_date,
-            (SELECT MIN(published_at) FROM tender_documents WHERE tender_id = tenders.id) AS first_notice_date
-          FROM tenders WHERE issuing_authority = 'PITB' AND reference_number IS ?
-        `).all(notice.referenceNumber) as unknown as TenderRecord[])
-          .filter((tender) => canonicalTitle(tender.title) === canonicalTitle(notice.baseTitle));
+        // The listing has no document number; defer joining notices until their PDFs are extracted.
         const isOriginal = notice.documentType === 'bidding_document';
-        let matches = candidates.filter((tender) => {
-          if (tender.start_date === null) {
-            return !isOriginal || notice.publishedAt === null || tender.first_notice_date === null
-              || tender.first_notice_date >= notice.publishedAt;
-          }
-          return isOriginal ? tender.start_date === notice.publishedAt
-            : notice.publishedAt !== null && tender.start_date <= notice.publishedAt;
-        });
-        if (isOriginal) {
-          const originals = matches.filter((tender) => tender.start_date !== null);
-          if (originals.length) matches = originals;
-        } else {
-          const originals = matches.filter((tender) => tender.start_date !== null)
-            .sort((a, b) => b.start_date!.localeCompare(a.start_date!));
-          if (originals.length) matches = originals.filter((tender) => tender.start_date === originals[0].start_date);
-        }
-        if (matches.length > 1) throw new Error('Ambiguous PITB tender match; discovery was rolled back');
-        let tender = matches[0];
-        if (!tender) {
-          tender = { id: randomUUID(), title: notice.baseTitle, start_date: isOriginal ? notice.publishedAt : null, first_notice_date: notice.publishedAt };
-          connection.prepare(`
-            INSERT INTO tenders(id, title, reference_number, issuing_authority, source_url, start_date, submission_deadline)
-            VALUES (?, ?, ?, 'PITB', ?, ?, ?)
-          `).run(tender.id, notice.baseTitle, notice.referenceNumber, notice.sourceUrl, tender.start_date, isOriginal ? notice.closingDate : null);
-          stats.tendersCreated++;
-        } else if (isOriginal && tender.start_date === null) {
-          connection.prepare(`
-            UPDATE tenders SET title = ?, source_url = ?, start_date = ?, submission_deadline = ?,
-            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?
-          `).run(notice.baseTitle, notice.sourceUrl, notice.publishedAt, notice.closingDate, tender.id);
-        }
+        const tender = { id: randomUUID() };
+        connection.prepare(`
+          INSERT INTO tenders(id, title, reference_number, issuing_authority, source_url, start_date, submission_deadline)
+          VALUES (?, ?, ?, 'PITB', ?, ?, ?)
+        `).run(tender.id, notice.baseTitle, notice.referenceNumber, notice.sourceUrl,
+          isOriginal ? notice.publishedAt : null, isOriginal ? notice.closingDate : null);
+        stats.tendersCreated++;
         connection.prepare(`
           INSERT INTO tender_documents(id, tender_id, title, document_type, resource_url, published_at)
           VALUES (?, ?, ?, ?, ?, ?)

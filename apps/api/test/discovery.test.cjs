@@ -104,58 +104,16 @@ test('replaying discovery preserves IDs, timestamps and completed ingestion stat
   assert.equal(connection.prepare("SELECT count(*) AS count FROM tender_documents WHERE ingestion_status='ready'").get().count, 1);
 });
 
-test('an amendment discovered first joins its original tender later without inventing its issue date', (t) => {
+test('matching waits for PDF numbers even when reference, title and dates suggest the same tender', (t) => {
   const { connection, discovery } = service(t);
-  const amendment = notice({ title: 'Addendum-02 - Procurement of laptops (ITOPS-18)', documentType: 'amendment', publishedAt: '2026-12-10', resourceUrl: 'https://pitb.gov.pk/system/files?file=addendum.pdf' });
-  const first = discovery.registerNotices([amendment]);
-  assert.equal(first.provisionalTenders.length, 1);
-  const provisional = connection.prepare('SELECT * FROM tenders').get();
+  const amendment = notice({ title: 'Corrigendum - Procurement of laptops (ITOPS-18)', documentType: 'amendment',
+    publishedAt: '2026-12-10', resourceUrl: 'https://pitb.gov.pk/system/files?file=amendment.pdf' });
+  discovery.registerNotices([amendment, notice(), notice({ resourceUrl: 'https://pitb.gov.pk/system/files?file=other.pdf' })]);
+  assert.equal(connection.prepare('SELECT count(*) AS n FROM tenders').get().n, 3);
+  assert.equal(connection.prepare('SELECT count(DISTINCT tender_id) AS n FROM tender_documents').get().n, 3);
+  const provisional = connection.prepare("SELECT t.* FROM tenders t JOIN tender_documents d ON d.tender_id=t.id WHERE d.document_type='amendment'").get();
   assert.equal(provisional.start_date, null);
   assert.equal(provisional.submission_deadline, null);
-  const second = discovery.registerNotices([notice()]);
-  assert.equal(second.tendersCreated, 0);
-  assert.equal(second.provisionalTenders.length, 0);
-  const tender = connection.prepare('SELECT * FROM tenders').get();
-  assert.equal(tender.id, provisional.id);
-  assert.equal(tender.start_date, '2026-12-01');
-  assert.equal(connection.prepare('SELECT count(*) AS count FROM tender_documents WHERE tender_id=?').get(tender.id).count, 2);
-});
-
-test('reused reference numbers in different procurement cycles remain separate', (t) => {
-  const { connection, discovery } = service(t);
-  discovery.registerNotices([
-    notice({ publishedAt: '2025-12-01', resourceUrl: 'https://pitb.gov.pk/system/files?file=old.pdf' }),
-    notice(),
-    notice({ title: 'Corrigendum - Procurement of laptops (ITOPS-18)', documentType: 'amendment', publishedAt: '2025-12-10', resourceUrl: 'https://pitb.gov.pk/system/files?file=old-amendment.pdf' }),
-  ]);
-  assert.equal(connection.prepare('SELECT count(*) AS count FROM tenders').get().count, 2);
-  const amendment = connection.prepare("SELECT t.start_date FROM tender_documents d JOIN tenders t ON t.id=d.tender_id WHERE d.document_type='amendment'").get();
-  assert.equal(amendment.start_date, '2025-12-01');
-});
-
-test('ambiguous matches roll back the whole registration transaction', (t) => {
-  const { connection, discovery } = service(t);
-  for (const id of ['one', 'two']) {
-    connection.prepare('INSERT INTO tenders(id,title,reference_number,issuing_authority,source_url,start_date) VALUES (?,?,?,?,?,?)')
-      .run(id, 'Procurement of laptops (ITOPS-18)', 'ITOPS-18', 'PITB', source, '2026-12-01');
-  }
-  assert.throws(() => discovery.registerNotices([
-    notice({ baseTitle: 'Another tender', referenceNumber: 'DC-99', publishedAt: '2026-01-01' }), notice(),
-  ]), /Ambiguous/);
-  assert.equal(connection.prepare('SELECT count(*) AS count FROM tenders').get().count, 2);
-  assert.equal(connection.prepare('SELECT count(*) AS count FROM tender_documents').get().count, 0);
-});
-
-test('a new procurement cycle does not absorb an older provisional amendment', (t) => {
-  const { connection, discovery } = service(t);
-  discovery.registerNotices([notice({
-    title: 'Corrigendum - Procurement of laptops (ITOPS-18)', documentType: 'amendment',
-    publishedAt: '2025-12-10', resourceUrl: 'https://pitb.gov.pk/system/files?file=unmatched-old.pdf',
-  })]);
-  discovery.registerNotices([notice()]);
-  assert.equal(connection.prepare('SELECT count(*) AS count FROM tenders').get().count, 2);
-  const original = connection.prepare("SELECT start_date FROM tenders WHERE start_date IS NOT NULL").get();
-  assert.equal(original.start_date, '2026-12-01');
 });
 
 test('discovery follows pagination up to its explicit budget and reports the continuation URL', async (t) => {
