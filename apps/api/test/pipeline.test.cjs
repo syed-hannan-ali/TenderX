@@ -172,17 +172,23 @@ test('item requirements persist across pages with stable IDs, typed SQL filters 
   const structured = { items: [{ ...f.items[0], requirements: [ram, storage] }], extensions: [] };
   f.passages.persist(f.document(), pages, chunks, structured);
   const before = f.db.prepare('SELECT * FROM tender_item_requirements ORDER BY id').all();
+  const searchBefore = f.db.prepare('SELECT * FROM item_search').all();
+  assert.equal(f.db.prepare('SELECT item_id FROM item_search WHERE item_search MATCH ?').get('MacBook AND RAM').item_id,
+    f.db.prepare('SELECT id FROM tender_items').get().id);
   assert.equal(before.length, 2);
   assert.equal(typeof before[0].value, 'number');
   assert.equal(f.db.prepare("SELECT count(*) AS n FROM tender_item_requirements WHERE attribute='RAM' AND value>=16 AND unit='gb'").get().n, 1);
   assert.equal(f.document().structured_version, 1);
   f.passages.persist(f.document(), pages, chunks, structured);
   assert.deepEqual(f.db.prepare('SELECT * FROM tender_item_requirements ORDER BY id').all(), before);
+  assert.deepEqual(f.db.prepare('SELECT * FROM item_search').all(), searchBefore);
   assert.throws(() => f.passages.persist(f.document(), pages, chunks,
     { items: [{ ...f.items[0], requirements: [{ ...ram, pageNumber: 99 }] }], extensions: [] }), /item document/);
   assert.deepEqual(f.db.prepare('SELECT * FROM tender_item_requirements ORDER BY id').all(), before);
+  assert.deepEqual(f.db.prepare('SELECT * FROM item_search').all(), searchBefore);
   f.passages.persist(f.document(), pages, chunks, { items: [{ ...f.items[0], requirements: [ram] }], extensions: [] });
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM tender_item_requirements').get().n, 1);
+  assert.equal(f.db.prepare('SELECT item_id FROM item_search WHERE item_search MATCH ?').get('storage'), undefined);
 });
 
 test('old ready documents receive requirements on reprocessing and failures preserve their ready state', async (t) => {

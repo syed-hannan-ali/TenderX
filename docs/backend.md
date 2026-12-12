@@ -121,6 +121,48 @@ The document's `structured_version` is 0 for existing records and becomes 1 afte
 
 Schema version 5 preserves existing processor values by finding exact supporting quotations among the same PDF's pages, including continuation pages, and inserting missing processor child requirements. Existing matching child specifications are retained. Values without a supporting quotation cause the whole migration to roll back rather than discarding data. The product index is rebuilt without the removed column. Stop active ingestion before this migration; it refuses to change the schema while an existing worker owns it.
 
+## Full-text item search
+
+Schema version 6 adds the SQLite FTS5 virtual table `item_search`. It is a derived keyword index; `tender_items` and `tender_item_requirements` remain the source of record, with their columns and validation unchanged.
+
+| Field | Search behavior |
+| --- | --- |
+| `item_id` | Unindexed item UUID used to join back to `tender_items.id`. FTS virtual tables do not enforce a foreign key here. |
+| `item_name` | Indexed product name. |
+| `evidence_text` | Indexed, newline-separated collection of distinct evidence quotations belonging to that item. |
+| `rowid` | SQLite's implicit integer row ID, synchronized with the owning item row ID. |
+
+Each item has one index entry, including items with no child requirements yet. Evidence can span pages but cannot come from another item. The `unicode61` tokenizer supports case-insensitive word/phrase matching and boolean queries. No unit conversion, synonym catalogue or semantic embedding is introduced.
+
+The `item_search_source` view aggregates current names and quotations. Six database triggers synchronize item and requirement inserts, updates, reassignment and deletion, including cascading deletes and direct SQL edits. Index changes commit or roll back with the corresponding source writes. The migration backfills existing items automatically. SQLite maintains the internal `item_search_*` shadow tables; edit the canonical item/requirement tables rather than the index.
+
+Example for TablePlus, returning eligible current document versions:
+
+```sql
+SELECT t.id AS tender_id, t.title, i.id AS item_id, i.item_name,
+       item_search.evidence_text
+FROM item_search
+JOIN tender_items i ON i.id = item_search.item_id
+JOIN document_pages pg ON pg.id = i.document_page_id
+JOIN tender_documents d ON d.id = pg.tender_document_id
+JOIN tenders t ON t.id = i.tender_id
+WHERE item_search MATCH 'MacBook'
+  AND d.ingestion_status = 'ready'
+  AND NOT EXISTS (
+    SELECT 1 FROM tender_documents newer
+    WHERE newer.tender_id = d.tender_id
+      AND newer.resource_url = d.resource_url
+      AND newer.rowid > d.rowid
+      AND newer.ingestion_status = 'ready'
+  )
+ORDER BY rank
+LIMIT 20;
+```
+
+Application callers must bind the MATCH expression and date filters as parameters. A query such as `MacBook AND M1` can match the item name and quotations on different pages of that same item. It cannot combine evidence from two different items. Numeric comparisons still use validated requirement values, compatible source units and the applicable operators; FTS does not interpret a phrase as a numeric threshold or determine whether a model is mandatory.
+
+Resolve citations by joining the matched item to its child requirements and their physical source pages; an aggregated FTS hit is not itself a single-page citation. Searchable index content is not proof that ingestion is ready: consumers must filter ready/current documents and inspect amendments. Coverage is limited to stored items and quotations, not all source PDF text. No public search/chat endpoint is added by this migration. See [SQLite FTS5](https://www.sqlite.org/fts5.html).
+
 ## Pinecone
 
 The selected embedding provider is Pinecone, using its hosted `multilingual-e5-large` model with 1024 dimensions and cosine similarity. These model settings are defined together in backend configuration so setup cannot silently create an incompatible index. A future model change must update and validate the corresponding index configuration.

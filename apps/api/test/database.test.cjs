@@ -34,10 +34,10 @@ test('migrations are repeatable and persisted data survives database reopening',
   service = new DatabaseService(config);
   try {
     assert.equal(service.connection.prepare('SELECT count(*) AS count FROM tenders').get().count, 1);
-    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 6);
     assert.equal(service.connection.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
     assert.equal(service.connection.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table'").get().count, 8);
+    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'item_search%'").get().count, 8);
     assert.equal(service.connection.prepare("SELECT count(*) AS count FROM pragma_table_info('passages') WHERE name='embedding'").get().count, 0);
   } finally { service.onApplicationShutdown(); }
 });
@@ -52,6 +52,7 @@ test('document versions can share a resource URL while source records remain pro
 
 test('version 2 upgrades preserve document identity, existing pages and readiness', (t) => {
   const db = fixture(t);
+  dropItemSearch(db);
   db.exec(`ALTER TABLE tender_items ADD COLUMN processor TEXT;
     DROP TABLE tender_item_requirements;
     DROP TRIGGER item_requirements_parent_update;
@@ -106,9 +107,9 @@ test('a failed migration rolls back its partial work without deleting pre-existi
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 0);
   assert.equal(db.prepare('SELECT id FROM tender_extensions').get().id, 'keep-me');
   assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name='tenders'").get().count, 0);
-  db.exec('PRAGMA user_version=6');
+  db.exec('PRAGMA user_version=7');
   assert.throws(() => migrateDatabase(db), /newer/);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
 });
 
 test('child requirements enforce typed comparisons, same-document evidence and provenance after parent edits', (t) => {
@@ -132,7 +133,15 @@ test('child requirements enforce typed comparisons, same-document evidence and p
   assert.equal(db.prepare('SELECT count(*) AS n FROM tender_item_requirements').get().n, 0);
 });
 
+function dropItemSearch(db) {
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'item_search_%'").all()) {
+    db.exec(`DROP TRIGGER ${name}`);
+  }
+  db.exec('DROP TABLE item_search; DROP VIEW item_search_source;');
+}
+
 function legacyProcessorSchema(db) {
+  dropItemSearch(db);
   db.exec(`ALTER TABLE tender_items ADD COLUMN processor TEXT;
     DROP INDEX tender_items_product;
     CREATE INDEX tender_items_product ON tender_items(manufacturer,processor,item_name,requirement_type);
@@ -177,7 +186,7 @@ test('processor migration rolls back ungrounded values and refuses to break an a
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
   db.exec('DELETE FROM ingestion_worker_lock');
   migrateDatabase(db);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
 });
 
 test('processor migration does not treat M10 as an existing M1 requirement', (t) => {

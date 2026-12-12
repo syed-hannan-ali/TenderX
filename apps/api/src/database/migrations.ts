@@ -121,7 +121,7 @@ export function migrateDatabase(connection: DatabaseSync): void {
   connection.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
   try {
     const { user_version: version } = connection.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version > 5) throw new Error('Database schema is newer than this backend supports');
+    if (version > 6) throw new Error('Database schema is newer than this backend supports');
     if (version === 0) {
       connection.exec(ingestionSchema);
       connection.exec('PRAGMA user_version = 1;');
@@ -216,6 +216,45 @@ export function migrateDatabase(connection: DatabaseSync): void {
         ALTER TABLE tender_items DROP COLUMN processor;
         CREATE INDEX tender_items_product ON tender_items(manufacturer,item_name,requirement_type);
         PRAGMA user_version=5;`);
+    }
+    if (version < 6) {
+      connection.exec(`CREATE VIEW item_search_source AS
+        SELECT i.rowid AS item_rowid,i.id AS item_id,i.item_name,
+          COALESCE((SELECT group_concat(evidence,char(10)) FROM
+            (SELECT DISTINCT evidence FROM tender_item_requirements WHERE tender_item_id=i.id ORDER BY evidence)), '') AS evidence_text
+        FROM tender_items i;
+        CREATE VIRTUAL TABLE item_search USING fts5(item_id UNINDEXED,item_name,evidence_text,tokenize='unicode61');
+        INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+          SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source;
+        CREATE TRIGGER item_search_item_insert AFTER INSERT ON tender_items BEGIN
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=NEW.id;
+        END;
+        CREATE TRIGGER item_search_item_update AFTER UPDATE ON tender_items BEGIN
+          DELETE FROM item_search WHERE rowid=OLD.rowid;
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=NEW.id;
+        END;
+        CREATE TRIGGER item_search_item_delete AFTER DELETE ON tender_items BEGIN
+          DELETE FROM item_search WHERE rowid=OLD.rowid;
+        END;
+        -- shortcut: rebuild one item per requirement write; batch if large specification sets make this costly.
+        CREATE TRIGGER item_search_requirement_insert AFTER INSERT ON tender_item_requirements BEGIN
+          DELETE FROM item_search WHERE rowid=(SELECT rowid FROM tender_items WHERE id=NEW.tender_item_id);
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=NEW.tender_item_id;
+        END;
+        CREATE TRIGGER item_search_requirement_update AFTER UPDATE OF tender_item_id,evidence ON tender_item_requirements BEGIN
+          DELETE FROM item_search WHERE rowid IN (SELECT rowid FROM tender_items WHERE id IN (OLD.tender_item_id,NEW.tender_item_id));
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id IN (OLD.tender_item_id,NEW.tender_item_id);
+        END;
+        CREATE TRIGGER item_search_requirement_delete AFTER DELETE ON tender_item_requirements BEGIN
+          DELETE FROM item_search WHERE rowid=(SELECT rowid FROM tender_items WHERE id=OLD.tender_item_id);
+          INSERT INTO item_search(rowid,item_id,item_name,evidence_text)
+            SELECT item_rowid,item_id,item_name,evidence_text FROM item_search_source WHERE item_id=OLD.tender_item_id;
+        END;
+        PRAGMA user_version=6;`);
     }
     connection.exec('COMMIT;');
   } catch (error) {

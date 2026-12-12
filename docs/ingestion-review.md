@@ -83,3 +83,13 @@ The existing ingestion worker had exited before the live migration. A version-4 
 Unit labels are now retained without an alias dictionary or conversion layer. The prompt keeps source values and units, and existing evidence validation is preserved. Generic extraction diagnostics, targeted repair and partial-ingestion handling remain proposed work; they were not silently implemented with this schema change.
 
 Validation: 65 backend tests pass; both workspaces build and typecheck. The seven-page schema PDF was regenerated and visually inspected. No paid model, scraper or embedding requests were made. SQLite FTS5 availability was confirmed with an in-memory example only; no full-text search index or retrieval feature was added to the application.
+
+## FTS5 item search index
+
+Schema version 6 adds the derived `item_search` virtual table with unindexed `item_id`, indexed `item_name` and indexed `evidence_text`. Distinct source quotations are aggregated per item through `item_search_source`. Six SQLite triggers keep item/requirement inserts, edits, reassignment and deletion synchronized in the source transaction; failed writes and ingestion rollbacks also restore index postings. Normal source tables and their validation are unchanged.
+
+The existing version-5 database was backed up under `.data/validation/before-schema-v6.sqlite`; an isolated copy was migrated and checked first. The live migration preserved all 32 items and 80 child requirements and created 32 search entries. A `MacBook` MATCH query returned four stored items. Comparing index contents to the aggregation view found zero mismatches and zero orphaned entries. FTS integrity, SQLite integrity and foreign-key checks passed. The measured summary is git-ignored at `.data/validation/item-search-summary.json`.
+
+Validation: 71 backend tests pass, including migration backfill/replay, distinct evidence, matching across pages of one item, separation of different items, direct SQL edits, requirement reassignment, cascading deletion, rollback, failed-migration preservation and ingestion reprocessing. Both workspaces build and typecheck. The schema PDF now has eight pages, with the derived FTS index before Pinecone; all pages were rendered and visually reviewed.
+
+No paid model, scrape or embedding calls were made. No public keyword-search endpoint or chat flow was added. FTS covers stored item names and quotations; it does not fix Kimi validation failures, interpret numerical thresholds or establish that an illustrative model is mandatory. Consumers must filter ready/current document versions and resolve source citations through the canonical tables.

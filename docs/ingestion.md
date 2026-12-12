@@ -42,7 +42,7 @@ The worker runs only while the backend process is running. It does not create an
 4. **Extract:** Docling recognizes layout/tables. Native PDF text is retained separately because table recognition can omit cells. Image-heavy pages also receive full-page RapidOCR with spatial line grouping. Physical page positions remain 1-based. Before structured extraction, the labelled PDF Tender Document No. is read from the first three pages and used to join documents within the issuing authority. Observed numeric C/C-2 corrigendum suffixes map to the original number; other suffixes are not inferred. Missing/conflicting numbers fail for review. Previously stored evidence is never silently moved to another tender.
 5. **Structure:** Kimi extracts items, each item's `requirements` array, and explicit submission extensions. Each requirement carries its own attribute, comparison, numeric/text value, source unit, required/preferred/example classification, source page and evidence quote. Every record must quote an existing page. Invalid types, quantities, missing declared numbered quantities, conflicting duplicates, unsupported quotations, invalid dates and invented extension dates fail the document. Unknown attributes remain null. Original tender dates come from the listing; extension changes come from verified notice content.
 6. **Chunk:** the `multilingual-e5-large` tokenizer creates page-scoped passages with a 440-token target and 50-token overlap. It preserves original substrings, disables tokenizer truncation, and verifies the model input limit. Pages and chunks receive deterministic UUIDs.
-7. **Persist:** pages, items, child requirements, passages and extension history are written transactionally. A requirement can cite another page of the same PDF as its item; another PDF is rejected. Replaying an older extension cannot rewind a newer announced deadline. Repeated processing reuses IDs.
+7. **Persist:** pages, items, child requirements, passages and extension history are written transactionally. Database triggers update the per-item FTS5 keyword index in that same transaction. A requirement can cite another page of the same PDF as its item; another PDF is rejected. Replaying an older extension cannot rewind a newer announced deadline. Repeated processing reuses IDs.
 8. **Index:** Pinecone-hosted E5 embeddings are generated in batches of 32, with truncation disabled. Records use `passages.id` and metadata `tender_id` / `tender_document_id`. No vector is stored in SQLite.
 9. **Verify:** a Pinecone query must reflect at least the last write's sequence number and return the document's evidence before its status becomes `ready`.
 
@@ -52,7 +52,7 @@ Retrieval selects ready document versions and resolves returned IDs against SQLi
 
 | Location | Contents |
 | --- | --- |
-| `.data/app.sqlite` | Seven ingestion entity tables and worker coordination state. |
+| `.data/app.sqlite` | Seven ingestion entity tables, a derived FTS5 item index and worker coordination state. |
 | `.data/documents/tenders/{tenderId}/{sha256}.pdf` | Immutable source files. Database paths are relative to `DOCUMENT_STORAGE_PATH`. |
 | `.data/extraction/{sha256}-docling-v2-{ocrEnabled}/pages.json` | Parsed tables, native fallback and OCR page text. |
 | `.data/structured/` | Validated Kimi results, keyed by document checksum and model/prompt configuration. |
@@ -65,6 +65,8 @@ Schema version 2 adds operational fields `last_checked_at`, `next_retry_at`, `in
 Downloads are checked even for ready versions, so replacement PDFs at the same source URL can be discovered. A failed remote recheck preserves the previous ready version. If a changed version fails processing, the older ready version remains usable while the new version is retried. Schema version 4 adds `tender_item_requirements` and a `structured_version` marker. Existing documents start at 0 and receive the expanded extraction on their next eligible processing run; the old cache is not reused. Numeric and text values retain their types, source unit labels are preserved without aliases or conversions, and evidence is checked before persistence. See the backend guide for the column design.
 
 Schema version 5 moves legacy processor values into source-backed child requirements and removes `tender_items.processor`. Kimi must put processor/chipset specifications in the requirements array. Stop active ingestion before upgrading; the migration fails safely if a worker is active or a legacy processor cannot be supported by a quotation from its PDF. Existing PDFs, page/passages and Pinecone records are retained.
+
+Schema version 6 adds `item_search`, a derived FTS5 virtual table containing each item name and its distinct evidence quotations. It backfills existing items and stays synchronized through database triggers. `item_search_source` is an aggregation view; SQLite also creates internal shadow tables. Search results join back to canonical items/requirements for tender metadata and PDF page citations. The original requirements schema and extraction validation are unchanged. See the backend guide for a SQL example.
 
 Schema version 3 adds full `document_number` and normalized `procurement_number` fields. Parent matching happens before Kimi/indexing; downloaded files retain their existing relative path even if their document is subsequently assigned to another tender.
 
