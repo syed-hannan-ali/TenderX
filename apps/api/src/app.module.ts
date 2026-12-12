@@ -9,7 +9,8 @@ import { StructuredService } from './ingestion/structured.service';
 import { PassagesService } from './ingestion/passages.service';
 import { PineconeService } from './ingestion/pinecone.service';
 import { IngestionService } from './ingestion/ingestion.service';
+import { ChatRepository } from './chat/chat.repository';
 
 @Module({ providers: [ConfigService, DatabaseService, OlostepService, DiscoveryService, DownloadService, ExtractionService,
-  StructuredService, PassagesService, PineconeService, IngestionService], exports: [ConfigService, IngestionService] })
+  StructuredService, PassagesService, PineconeService, IngestionService, ChatRepository], exports: [ConfigService, IngestionService, ChatRepository] })
 export class AppModule {}

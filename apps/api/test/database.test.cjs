@@ -35,10 +35,10 @@ test('migrations are repeatable and persisted data survives database reopening',
   service = new DatabaseService(config);
   try {
     assert.equal(service.connection.prepare('SELECT count(*) AS count FROM tenders').get().count, 1);
-    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 7);
+    assert.equal(service.connection.prepare('PRAGMA user_version').get().user_version, 8);
     assert.equal(service.connection.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
     assert.equal(service.connection.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'item_search%'").get().count, 8);
+    assert.equal(service.connection.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'item_search%'").get().count, 11);
     assert.equal(service.connection.prepare("SELECT count(*) AS count FROM pragma_table_info('passages') WHERE name='embedding'").get().count, 0);
   } finally { service.onApplicationShutdown(); }
 });
@@ -108,9 +108,9 @@ test('a failed migration rolls back its partial work without deleting pre-existi
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 0);
   assert.equal(db.prepare('SELECT id FROM tender_extensions').get().id, 'keep-me');
   assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name='tenders'").get().count, 0);
-  db.exec('PRAGMA user_version=8');
+  db.exec('PRAGMA user_version=9');
   assert.throws(() => migrateDatabase(db), /newer/);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
 });
 
 test('child requirements enforce typed comparisons, same-document evidence and provenance after parent edits', (t) => {
@@ -187,7 +187,7 @@ test('processor migration rolls back ungrounded values and refuses to break an a
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
   db.exec('DELETE FROM ingestion_worker_lock');
   migrateDatabase(db);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
 });
 
 test('processor migration does not treat M10 as an existing M1 requirement', (t) => {

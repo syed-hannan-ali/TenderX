@@ -111,6 +111,12 @@ The migration preserves existing rows, quotations, IDs and FTS content, then reb
 
 Search filters over unreviewed values are provisional; numerical/string types and raw data can disagree. Chat grounding uses actual PDF passages rather than treating model-extracted fields as verified facts.
 
+## General conversation storage
+
+Schema version 8 implements `conversations`, `messages` and `citations`. A conversation has an ID and timestamps, with no tender/PDF foreign key. Messages have an ordered sequence, user/assistant role and content. Citations belong only to assistant messages and reference physical document pages with supporting excerpts.
+
+Completed user/assistant turns and their citations are saved in one short transaction after generation. No database write transaction is held open during model generation. Failed or cancelled generation does not save a partial turn. Conversation history survives API restarts. Source page records remain protected while citations reference them.
+
 ## Full-text item search
 
 Schema version 6 adds the SQLite FTS5 virtual table `item_search`. It is a derived keyword index; `tender_items` and `tender_item_requirements` remain the source of record, with their columns and validation unchanged.

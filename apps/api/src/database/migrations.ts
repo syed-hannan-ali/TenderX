@@ -160,7 +160,7 @@ export function migrateDatabase(connection: DatabaseSync): void {
   connection.exec('PRAGMA foreign_keys = OFF; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
   try {
     const { user_version: version } = connection.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version > 7) throw new Error('Database schema is newer than this backend supports');
+    if (version > 8) throw new Error('Database schema is newer than this backend supports');
     if (version === 0) {
       connection.exec(ingestionSchema);
       connection.exec('PRAGMA user_version = 1;');
@@ -290,6 +290,41 @@ export function migrateDatabase(connection: DatabaseSync): void {
         DROP TABLE saved_items; DROP TABLE saved_requirements; DROP TABLE saved_extensions;
         ALTER TABLE tender_documents ADD COLUMN structured_extraction TEXT CHECK(structured_extraction IS NULL OR json_valid(structured_extraction));`);
       connection.exec(itemSearchSchema + 'PRAGMA user_version=7;');
+    }
+    if (version < 8) {
+      connection.exec(`CREATE TABLE conversations (
+        id TEXT PRIMARY KEY NOT NULL,
+        created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      ) STRICT;
+      CREATE TABLE messages (
+        id TEXT PRIMARY KEY NOT NULL,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        sequence_number INTEGER NOT NULL CHECK(sequence_number>0),
+        role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        UNIQUE(conversation_id,sequence_number)
+      ) STRICT;
+      CREATE TABLE citations (
+        id TEXT PRIMARY KEY NOT NULL,
+        message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        document_page_id TEXT NOT NULL REFERENCES document_pages(id) ON DELETE RESTRICT,
+        citation_number INTEGER NOT NULL CHECK(citation_number>0),
+        supporting_excerpt TEXT NOT NULL,
+        UNIQUE(message_id,citation_number)
+      ) STRICT;
+      CREATE INDEX citations_page ON citations(document_page_id);
+      CREATE TRIGGER citations_assistant_insert BEFORE INSERT ON citations
+      WHEN NOT EXISTS(SELECT 1 FROM messages WHERE id=NEW.message_id AND role='assistant')
+      BEGIN SELECT RAISE(ABORT,'Citations must belong to assistant messages'); END;
+      CREATE TRIGGER citations_assistant_update BEFORE UPDATE OF message_id ON citations
+      WHEN NOT EXISTS(SELECT 1 FROM messages WHERE id=NEW.message_id AND role='assistant')
+      BEGIN SELECT RAISE(ABORT,'Citations must belong to assistant messages'); END;
+      CREATE TRIGGER citations_message_role BEFORE UPDATE OF role ON messages
+      WHEN NEW.role<>'assistant' AND EXISTS(SELECT 1 FROM citations WHERE message_id=OLD.id)
+      BEGIN SELECT RAISE(ABORT,'Cited messages must remain assistant messages'); END;
+      PRAGMA user_version=8;`);
     }
     if (connection.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Migration would violate source relationships');
     connection.exec('COMMIT;');
