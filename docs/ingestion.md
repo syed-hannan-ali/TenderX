@@ -1,6 +1,6 @@
 # Automatic ingestion
 
-The NestJS backend owns discovery and ingestion. Users do not scrape or upload documents. Starting the API schedules an immediate run; later runs start after the previous run finishes plus `INGESTION_INTERVAL_MINUTES` (default 60). There is no frontend work or public ingestion endpoint.
+The NestJS backend owns discovery and ingestion. Users do not scrape or upload documents. With automatic ingestion enabled, starting the API schedules an immediate run and later runs start after the previous run finishes plus `INGESTION_INTERVAL_MINUTES` (default 60). The React client reads the resulting collection. The API exposes no public ingestion endpoint.
 
 ## Setup
 
@@ -42,9 +42,9 @@ The worker runs only while the backend process is running. It does not create an
 4. **Extract:** Docling recognizes layout/tables. Native PDF text is retained separately because table recognition can omit cells. Image-heavy pages also receive full-page RapidOCR with spatial line grouping. Physical page positions remain 1-based. Before structured extraction, the labelled PDF Tender Document No. is read from the first three pages and used to join documents within the issuing authority. Observed numeric C/C-2 corrigendum suffixes map to the original number; other suffixes are not inferred. Missing/conflicting numbers fail for review. Previously stored evidence is never silently moved to another tender.
 5. **Structure:** Kimi structured extraction remains mandatory. Every complete returned item, requirement and extension is retained without evidence/value, quantity, classification, completeness or duplicate-conflict rejection. Raw replies are cached before parsing, and successful JSON is also saved in SQLite. Rows are unreviewed; unknown source pages remain null links, with the model's page value preserved separately. API failures, truncated streams, malformed JSON and a missing items array remain technical errors. No unit conversion is performed.
 6. **Chunk:** the `multilingual-e5-large` tokenizer creates page-scoped passages with a 440-token target and 50-token overlap. It preserves original substrings, disables tokenizer truncation, and verifies the model input limit. Pages and chunks receive deterministic UUIDs.
-7. **Persist:** pages, items, child requirements, passages and extension history are written transactionally. Database triggers update the per-item FTS5 keyword index in that same transaction. Resolvable source pages must belong to the owning PDF; unresolvable model references are retained without inventing a page link. Unreviewed deadline suggestions do not overwrite the source listing deadline. Repeated processing reuses IDs.
+7. **Persist:** pages, items, child requirements, passages and extension history are written transactionally. Database triggers update the per-item FTS5 keyword index in that same transaction. Resolvable source pages must belong to the owning PDF; unresolvable model references are retained without inventing a page link. Unreviewed deadline suggestions do not overwrite the source listing deadline. IDs depend on document identity and array position. A full rewrite replaces extracted rows and resets their review flags.
 8. **Index:** Pinecone-hosted E5 embeddings are generated in batches of 32, with truncation disabled. Records use `passages.id` and metadata `tender_id` / `tender_document_id`. No vector is stored in SQLite.
-9. **Verify:** a Pinecone query must reflect at least the last write's sequence number and return the document's evidence before its status becomes `ready`.
+9. **Verify:** a Pinecone query must reflect at least the last write's sequence number and return the document's evidence before a new document becomes `ready`. See [refresh exceptions](../ARCHITECTURE.md#refresh-and-review-limits) for previously ready documents.
 
 Retrieval selects ready document versions and resolves returned IDs against SQLite for passage text and physical PDF pages. An internal search method supports verification; general streaming chat and citation routes are documented in [the curl chat guide](chat.md).
 
@@ -60,21 +60,23 @@ Retrieval selects ready document versions and resolves returned IDs against SQLi
 | `.data/models/` | Hugging Face models and tokenizer. RapidOCR may also cache models inside the local Python environment. |
 | `.data/ingestion-runs.jsonl` | Run summaries with counts, failures and timestamps. |
 
-Schema version 2 adds operational fields `last_checked_at`, `next_retry_at`, `ingestion_attempts` on `tender_documents`, plus `ingestion_worker_lock`. The lock uses a SQLite transaction and local PID ownership. It prevents API processes and operator commands from processing the same database concurrently, and recovers ownership after a process dies. This is a single-host design; use distributed coordination before deploying workers across machines. The schema PDF remains the conceptual entity reference; these runtime fields are documented here.
+### Schema history
 
-Downloads are checked even for ready versions, so replacement PDFs at the same source URL can be discovered. A failed remote recheck preserves the previous ready version. If a changed version fails processing, the older ready version remains usable while the new version is retried. Schema version 4 adds `tender_item_requirements` and a `structured_version` marker. Existing documents start at 0 and receive the expanded extraction on their next eligible processing run; the old cache is not reused. Numeric and text values retain their types, source unit labels are preserved without aliases or conversions, and evidence is checked before persistence. See the backend guide for the column design.
+| Version | Change |
+| --- | --- |
+| 2 | Added document checks, retry fields and `ingestion_worker_lock`. The lock uses a local process ID and token. It coordinates one host and recovers ownership after a process dies. |
+| 3 | Added `document_number` and `procurement_number` for matching before Kimi extraction. A document keeps its stored file path after reassignment. |
+| 4 | Added child requirements and `structured_version`. The evidence checks introduced here applied to the older extraction format. |
+| 5 | Moved `tender_items.processor` into child requirements. The migration fails if a worker is active or a legacy processor lacks a supporting quotation. |
+| 6 | Added the FTS5 `item_search` index, its aggregation view and synchronization triggers. See the [search example](backend.md#full-text-item-search). |
+| 7 | Preserved raw model JSON, removed model-field business checks and allowed unresolved page references. Document ownership and physical page checks still apply. Stop the ingestion worker before this upgrade. |
+| 8 | Added conversations, ordered messages and page citations. See [chat usage](chat.md). |
 
-Schema version 5 moves legacy processor values into source-backed child requirements and removes `tender_items.processor`. Kimi must put processor/chipset specifications in the requirements array. Stop active ingestion before upgrading; the migration fails safely if a worker is active or a legacy processor cannot be supported by a quotation from its PDF. Existing PDFs, page/passages and Pinecone records are retained.
+### Rechecks and refreshes
 
-Schema version 6 adds `item_search`, a derived FTS5 virtual table containing each item name and its distinct evidence quotations. It backfills existing items and stays synchronized through database triggers. `item_search_source` is an aggregation view; SQLite also creates internal shadow tables. Search results join back to canonical items/requirements for tender metadata and PDF page citations. FTS itself does not change extraction fields; schema version 7 describes the current permissive storage. See the backend guide for a SQL example.
+The worker rechecks downloads for ready documents. A failed download leaves the earlier ready version available. Changed bytes create a separate record. Retrieval can still use the older ready version while the replacement is pending or failed.
 
-Schema version 7 retains raw model records, allows unresolved structured fields/pages, and removes the Kimi business-validation layer. All returned entries remain available for reconciliation. The original PDF text remains the source for chat citations. Existing constraints on real document ownership and physical page positions remain enforced. Old strict extractions (`structured_version < 2`) refresh on their next processing run.
-
-Schema version 8 adds general conversation threads, ordered messages and page citations. Conversations have no tender/PDF foreign key; every chat request requires its thread ID. See [curl chat usage](chat.md).
-
-Schema version 3 adds full `document_number` and normalized `procurement_number` fields. Parent matching happens before Kimi/indexing; downloaded files retain their existing relative path even if their document is subsequently assigned to another tender.
-
-History is retained; query code must inspect amendments before treating an original item requirement as current.
+Legacy extractions (`structured_version < 2`) refresh on the next eligible run. Rewriting the same record resets review flags and can leave stale vectors after a failed indexing step. See [refresh and review limits](../ARCHITECTURE.md#refresh-and-review-limits). Inspect amendments before treating an original requirement as current.
 
 ## Limits and retries
 
@@ -92,11 +94,11 @@ History is retained; query code must inspect amendments before treating an origi
 
 Transient network failures, HTTP 429 and 5xx responses receive up to three request attempts with bounded backoff. A failed document records a redacted error and `next_retry_at`; one failure does not stop other documents. Work is serial to bound OCR memory and external API usage. Runs prefer documents never checked, then older checks, and skip obsolete versions of the same source URL.
 
-A failed discovery scan is reported but already queued documents can still run. A normal shutdown cancels downloads, OCR and structured extraction where possible, leaves interrupted work pending, and releases ownership. A hard crash is recovered on the next worker run. Tokenizer or Pinecone calls already in flight may finish before shutdown completes.
+A failed discovery scan is reported but already queued documents can still run. A normal shutdown cancels downloads, OCR and structured extraction where possible, returns interrupted new documents to pending, and releases ownership. A hard crash is recovered on the next worker run. Tokenizer or Pinecone calls already in flight may finish before shutdown completes.
 
 The configured listing budget is a scan window, not a full historical import. Discovery reports `remainingPages`; configure a continuation source or increase the page budget to backfill older notices. Tenders with amendments but no matched original remain provisional until the original PDF is processed. The listing alone cannot complete this relationship.
 
-OCR can misread numeric cells, and normalized extraction is not a substitute for checking the cited PDF. Annex A's top-five brand names were recovered in the evaluation; some OCR market-share digits remain imperfect. Validation fails explicitly where a supported extraction cannot be established. Very large structured inputs (over 600,000 characters after preparation) require splitting/review rather than silent truncation.
+OCR can misread numeric cells, and normalized extraction is not a substitute for checking the cited PDF. Annex A's top-five brand names were recovered in the evaluation; some OCR market-share digits remain imperfect. The backend rejects malformed responses but accepts unverified quantities and quotations. Very large structured inputs (over 600,000 characters after preparation) require splitting/review rather than silent truncation.
 
 ## Operator commands
 

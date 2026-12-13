@@ -1,5 +1,7 @@
 # Ingestion stage reviews
 
+These notes record past releases and test runs. For current validation rules, refresh behavior and chat capabilities, see the [architecture guide](../ARCHITECTURE.md) and [version 8 schema](tenderx-schema.pdf).
+
 Reviewed for a single backend host, serial PDF processing, five listing pages and five documents per scheduled run by default. The live evaluation used PITB ITOPS-18 on 12 December 2026. The earlier sections record the ingestion implementation; the final section records the general chat MVP. Frontend work remains outside scope.
 
 ## 1. Discovery commit

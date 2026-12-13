@@ -1,6 +1,6 @@
 # General streaming chat MVP
 
-The backend supports anonymous general conversation threads across the ready, ingested tender documents. A conversation has no PDF or tender binding. Each message uses the thread history to resolve follow-ups and retrieve relevant current source passages. Kimi plans bounded retrieval and generates narrative answers. SQLite tools provide complete inventories and requirements; Pinecone retrieves narrative passages. SQLite also stores threads and citations.
+The backend supports anonymous general conversation threads across the ready, ingested tender documents. A conversation has no PDF or tender binding. Each message uses the thread history to resolve follow-ups and retrieve relevant current source passages. Kimi plans bounded retrieval and generates narrative answers. SQLite supplies paginated inventories and page text. Pinecone finds relevant passage IDs. SQLite also stores threads and citations.
 
 ## Start the backend
 
@@ -16,7 +16,7 @@ Migrations run on startup. Disabling the automatic worker keeps the chat demo fr
 npm run ingest:once -- --document REGISTERED_DOCUMENT_UUID
 ```
 
-That command processes one registered PDF. Its source pages, passages and searchable vectors must be ready before chat can use them. Kimi extraction records are retained as unreviewed data, without the former business-validation rejection. There is no optional-extraction mode.
+That command processes one registered PDF. Retrieval filters by ready status. After a failed refresh, check the [index verification caveat](../ARCHITECTURE.md#refresh-and-review-limits). Kimi extraction records are retained as unreviewed data, without the former business-validation rejection. There is no optional-extraction mode.
 
 ## Create a thread once
 
@@ -79,9 +79,9 @@ data: {"conversationId":"...","messageId":"...","citations":1}
 - `meta`: confirms the conversation before retrieval/generation.
 - `status`: short progress text for actual retrieval tool executions and answer preparation; no model reasoning is exposed.
 - `inventory`: optional structured inventory for item-card clients; see below. Curl clients can ignore it and consume the complete Markdown deltas.
-- `delta`: incremental answer text, forwarded as Kimi produces it; reasoning is not forwarded.
+- `delta`: Markdown from stored inventory rows or streamed narrative text from Kimi. Model reasoning stays private.
 - `citation`: source page, document identity, supporting passage and clickable local PDF URL. Citation numbers match `[1]`, `[2]`, etc. in the answer.
-- `done`: model output and the completed turn/citations have been saved.
+- `done`: the API committed both messages and their citations. The event includes retrieval details and inventory coverage when applicable.
 - `error`: generation failed; there is no successful `done` event. An error contains a message and conversation ID.
 
 Keep-alive comments are sent every 15 seconds while retrieval/model work is pending. Before streaming begins, invalid requests return HTTP 400, unknown threads return 404, and unavailable documents or a busy thread return 409. Missing provider configuration returns 503.
@@ -105,10 +105,10 @@ Kimi returns validated JSON retrieval plans. The backend executes only eight all
 | Tool | Purpose |
 | --- | --- |
 | `searchTenders` | Reference/title/date filters and per-item FTS keyword search. |
-| `getTenderDetails` | Tender identity, publication date and source listing deadline. |
+| `getTenderDetails` | Tender identity, issue date and stored deadline. Check extension suggestions separately with `getDeadlineHistory`. |
 | `listTenderDocuments` | Original/amendment/version metadata, readiness and page counts. |
 | `getTenderItems` | Canonical matching items, quantities, lot/item numbers and source pages. |
-| `getItemRequirements` | Every stored requirement for the matching items. |
+| `getItemRequirements` | Up to 500 stored requirements per call for matching items in one tender. |
 | `getDeadlineHistory` | Extension suggestions and reconciliation status. |
 | `searchTenderPassages` | Pinecone semantic evidence; at most 12 passages per call. |
 | `readDocumentPages` | Physical page ranges with explicit continuation for long pages. |
@@ -154,4 +154,4 @@ Coverage is included for inventory answers. All answers include the retrieval tr
 
 The API serializes requests within each conversation in one backend process. Different conversations can run independently. The frontend now uses these same endpoints; see [web setup and usage](../apps/web/README.md). Cross-process chat concurrency, authentication, uploads and a saved-chat browser are outside this MVP. API defaults remain loopback HTTP on port 3000.
 
-Structured extraction is mandatory and its returned rows are unreviewed. Value/quotation mismatches no longer reject a complete extraction. Unresolved model page references remain null links rather than fabricated citations; the full raw JSON is retained for reconciliation. Chat citations come from actual PDF passage coordinates, not those unreviewed model references. Model answers still require checking the cited PDF before relying on a bid decision; citation membership checks cannot prove every generated statement is correct.
+Structured extraction is mandatory and its returned rows are unreviewed. Value/quotation mismatches no longer reject a complete extraction. Unresolved model page references remain null links rather than fabricated citations; the full raw JSON is retained for reconciliation. Inventory citations use resolved PDF pages. Narrative citations can also use passages or direct page reads. A valid page link does not verify a model quotation. Model answers still require checking the cited PDF before relying on a bid decision; citation membership checks cannot prove every generated statement is correct.

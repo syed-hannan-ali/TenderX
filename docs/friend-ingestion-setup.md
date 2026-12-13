@@ -66,7 +66,7 @@ PITB_DISCOVERY_MAX_PAGES=5 INGESTION_MAX_DOCUMENTS=3 npm run ingest:once
 
 This scans up to **five listing pages** and processes/rechecks up to **three PDF document records**. Three documents can include amendments or multiple documents belonging to one tender; it does not guarantee three distinct tenders or three successful extractions.
 
-The command performs discovery through Olostep, downloads PDFs, extracts pages with Docling/OCR, extracts items and requirements with Kimi, writes SQLite records, and indexes/verifies passages in Pinecone. Structured extraction is mandatory. Documents become `ready` only after index verification.
+The command performs discovery through Olostep, downloads PDFs, extracts pages with Docling/OCR, extracts items and requirements with Kimi, writes SQLite records, and indexes/verifies passages in Pinecone. Structured extraction is mandatory. New documents become `ready` after index verification. For existing documents, check the [refresh and review limits](../ARCHITECTURE.md#refresh-and-review-limits).
 
 Allow the command to finish. First use downloads local models, and OCR/Kimi can take several minutes per PDF. It uses Olostep, Kimi and Pinecone API credits.
 

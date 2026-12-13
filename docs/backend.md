@@ -4,7 +4,7 @@
 
 The automatic ingestion pipeline is implemented: Olostep discovery, local PDF downloads and version checks, Docling/OCR extraction, Kimi structured extraction, page-scoped passages, Pinecone indexing and the scheduled worker. See [ingestion setup and operations](ingestion.md). General streaming chat with persistent threads and PDF citations is also implemented; see [curl chat usage](chat.md). The frontend chat interface is integrated; see [web setup and usage](../apps/web/README.md).
 
-The approved full entity design is in [the schema reference](tenderx-schema.pdf). Conversations, messages and citations are implemented as general threads without tender/PDF binding.
+See the [version 8 schema reference](tenderx-schema.pdf) for columns and constraints and the [architecture guide](../ARCHITECTURE.md) for data flow. Conversations, messages and citations are implemented as general threads without tender/PDF binding.
 
 ## Setup
 
@@ -36,8 +36,8 @@ npm run dev:api
 | `PITB_DISCOVERY_MAX_PAGES` | `5` | Maximum listing pages fetched per configured source in one discovery run; integer from 1 to 1000. |
 | `INGESTION_INTERVAL_MINUTES` | `60` | Delay between completed ingestion runs. |
 | `DOCLING_PYTHON` | `.data/docling-venv/bin/python` | Python environment for local extraction. |
-| `KIMI_API_KEY` | Empty | Credential for structured item/deadline extraction. |
-| `KIMI_MODEL` | `kimi-k3.1-pro` | Kimi extraction model. |
+| `KIMI_API_KEY` | Empty | Credential for structured extraction, chat planning and narrative answers. |
+| `KIMI_MODEL` | `kimi-k3.1-pro` | Kimi model for extraction and chat. |
 | `OCR_ENABLED` | `true` | Extraction configuration; accepts `true` or `false`. |
 | `PINECONE_INDEX_NAME` | `tenderx` | Index name used by the setup command. |
 | `PINECONE_NAMESPACE` | `tenderx` | Namespace for passage records. |
@@ -71,32 +71,32 @@ Discovery registers each new notice independently because the listing has no PDF
 
 Documents are registered as `pending`. Repeating a notice with the same document URL and publication date preserves its existing ID, download path and ingestion state. A later notice using the same URL can create a separate document record; the downloader detects changed content using checksums and preserves previous versions.
 
-Listing dates are saved as calendar dates, without inferring an exact submission time from the CMS datetime attribute. Amendment closing dates do not overwrite a tender's deadline during discovery; structured extraction validates the source before writing extension history.
+Listing dates are saved as calendar dates, without inferring an exact submission time from the CMS datetime attribute. Amendment dates do not overwrite the original deadline during discovery. Extraction stores proposed deadlines without checking their wording against the PDF.
 
 All fetched pages must parse successfully before registration starts. Registration is transactional. Failed requests, blocked or truncated responses, unexpected table layouts, invalid dates, unsafe document links and pagination cycles fail explicitly without persisting a partial batch. Discovery currently accepts PDF links from the source's `/system/files` area. Unsupported attachment formats fail visibly for review.
 
 ## Database
 
-The backend uses Node's built-in `node:sqlite`, without an ORM or additional database dependency. The current ingestion schema contains:
+The backend uses Node's built-in `node:sqlite`, without an ORM or additional database dependency. Schema version 8 contains ten application tables.
 
 | Table | Purpose |
 | --- | --- |
-| `tenders` | Opportunity metadata, issue date and current submission deadline. |
+| `tenders` | Opportunity metadata, issue date and stored deadline. Check extensions separately. |
 | `tender_documents` | Source URLs, local paths, checksums, publication dates and ingestion state. |
-| `tender_extensions` | Previous/new deadlines and the supporting document. |
+| `tender_extensions` | Proposed deadline changes, supporting documents and review status. |
 | `document_pages` | Physical PDF page positions, extracted text and extraction method. |
 | `passages` | Page-scoped searchable text and embedding-model provenance. |
-| `tender_items` | Procurement line items, quantities and source pages. |
+| `tender_items` | Unreviewed line items, quantities and optional page links. |
 | `tender_item_requirements` | Unreviewed per-item specifications, raw JSON and resolvable source-page references. |
 | `conversations` | General anonymous threads, with no document/tender binding. |
 | `messages` | Ordered completed user/assistant turns. |
 | `citations` | Assistant answer labels, physical source pages and supporting passages. |
 
-Document/tender IDs are generated UUID strings. Page, passage and item IDs are deterministic UUIDs for repeat processing. Timestamps default to UTC ISO 8601 text. Unknown item attributes and quantities remain null. Vectors are stored in Pinecone; there is no SQLite embedding column.
+Document/tender IDs are generated UUID strings. Page, passage and item IDs are deterministic UUIDs for repeat processing. Timestamps default to UTC ISO 8601 text. Missing item attributes and quantities can be null. Vectors are stored in Pinecone; there is no SQLite embedding column.
 
 SQLite foreign keys and strict column types are enabled. The file database uses WAL mode and a five-second busy timeout. Migrations run transactionally and use `PRAGMA user_version`; a failed migration rolls back its changes, and an unsupported newer schema is rejected.
 
-Constraints enforce allowed document/ingestion/extraction/requirement types, positive page positions and quantities, non-negative chunk positions, and unique page/chunk coordinates. Foreign keys and provenance triggers prevent extensions or item records from citing another tender's documents, including after parent records are reassigned. Referenced source records cannot be deleted.
+SQLite checks document types, ingestion states, extraction methods, positive page numbers, non-negative chunk indexes and unique page/chunk coordinates. Quantities and requirement classifications are unreviewed model output. Both items and extensions reference `tender_documents(id, tender_id)` through `(tender_document_id, tender_id)`. Triggers enforce document ownership for resolved item and requirement pages.
 
 Schema version 2 adds document retry/check timestamps, attempt counts and an internal worker-ownership table. Schema version 3 stores `document_number` (the full PDF number) and `procurement_number` (its normalized parent stem) on `tender_documents`. Matching runs before Kimi extraction and indexing. It only reparents documents without stored pages; corrections involving existing evidence fail for explicit review/reindexing. Old ready documents without numbers are checked on their next processing run; a failed recheck preserves their ready state. Indexes cover publication dates, tender/document relationships, ingestion state, source pages and product filters. Unique page/chunk constraints provide their own lookup indexes.
 
@@ -108,11 +108,11 @@ Every item/requirement gets an ID based on its document and array position, so d
 
 Items now have an explicit `tender_document_id` owner. `document_page_id` can be null if the model's page cannot be resolved; `source_page_number` retains the model's original value. Names, attributes, operators, units, evidence and classifications are nullable; quantities and values use SQLite ANY. Non-scalar model values are represented as JSON text in the scalar column and preserved with their original JSON type in `raw_extraction`. Source unit labels are retained without aliases or conversions. Processor details remain child requirements.
 
-Actual source-page links still enforce document ownership. A missing page is not replaced with a fabricated citation. Source PDFs/pages/passages retain their own integrity checks. Unreviewed extension suggestions are stored but do not replace the source listing's current deadline until reconciliation.
+Actual source-page links still enforce document ownership. A missing page is not replaced with a fabricated citation. Source PDFs/pages/passages retain their own integrity checks. Extension suggestions leave the listing deadline unchanged. When an original completes a provisional tender, matching can use a previously reconciled extension. There is no review endpoint or automatic deadline update when a flag changes.
 
-The migration preserves existing rows, quotations, IDs and FTS content, then rebuilds the affected tables. It requires the ingestion worker to be stopped and checks foreign keys before committing. A version-6 schema fixture tests old database upgrades. Reprocessing replaces the selected document's extracted rows while retaining every entry in the new response; `structured_version=2` identifies this extraction format. Existing older ready evidence remains usable if a refresh fails.
+The migration preserves existing rows, quotations, IDs and FTS content, then rebuilds the affected tables. It requires the ingestion worker to be stopped and checks foreign keys before committing. A version-6 schema fixture tests old database upgrades. Reprocessing replaces the selected document's extracted rows while retaining every entry in the new response; `structured_version=2` identifies this extraction format. Replacement resets review flags. If reindexing fails after a refresh commits to SQLite, the document can retain a ready status with stale vectors. See [refresh and review limits](../ARCHITECTURE.md#refresh-and-review-limits).
 
-Search filters over unreviewed values are provisional; numerical/string types and raw data can disagree. Chat grounding uses actual PDF passages rather than treating model-extracted fields as verified facts.
+Search filters over unreviewed values are provisional; numerical/string types and raw data can disagree. Inventories display unreviewed rows with citations where a page resolves. Narrative answers can also use semantic passages and direct page reads.
 
 ## General conversation storage
 
