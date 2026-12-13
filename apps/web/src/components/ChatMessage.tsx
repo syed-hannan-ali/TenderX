@@ -25,7 +25,7 @@ function ChatMessageBase({ message, onSource, onRetry, busy }: {
   const markdown = (content: string) => <div className="prose-answer"><ReactMarkdown remarkPlugins={[remarkGfm, [citationLinks, citations]]}
     components={{ a: ({ children, href, title }) => {
       const source = citations.find(source => source.url === href);
-      return <a href={href} title={title} target="_blank" rel="noreferrer" onClick={event => {
+      return <a href={href} title={source ? source.title : title} target="_blank" rel="noreferrer" className={source ? "cite-chip" : undefined} onClick={event => {
         if (source && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); onSource(source); }
       }}>{children}</a>;
     } }}>{content}</ReactMarkdown></div>;
